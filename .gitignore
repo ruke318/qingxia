@@ -6,3 +6,9 @@ src-tauri/gen/
 src-tauri/resources/plugins/
 .DS_Store
 *.log
+
+# Swift 原生构建产物
+native/.build/
+native/.swiftpm/
+native/Build/
+.superpowers/

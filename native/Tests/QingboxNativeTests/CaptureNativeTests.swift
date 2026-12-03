@@ -1,0 +1,144 @@
+import Testing
+import AppKit
+import QingboxCore
+@testable import QingboxNative
+
+@Suite("截图原生资源与导出") @MainActor struct CaptureNativeTests {
+    private func image()->CGImage {
+        let ctx=CGContext(data:nil,width:200,height:100,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(NSColor.red.cgColor);ctx.fill(CGRect(x:0,y:0,width:200,height:50))
+        ctx.setFillColor(NSColor.blue.cgColor);ctx.fill(CGRect(x:0,y:50,width:200,height:50))
+        return ctx.makeImage()!
+    }
+    @Test("双倍像素选区导出保留上方颜色") func exportPixels() {
+        let canvas=ScreenshotCanvasView(image:image(),frame:CGRect(x:0,y:0,width:100,height:50),recording:false)
+        canvas.selection=CGRect(x:10,y:25,width:40,height:25)
+        let output=canvas.export()!
+        #expect(output.width==80);#expect(output.height==50)
+        let raster=LongCaptureController.raster(output)!
+        #expect(raster.rgba[2]>240);#expect(raster.rgba[0]<10)
+    }
+    @Test("释放清空图像与业务闭包") func release() {
+        let canvas=ScreenshotCanvasView(image:image(),frame:CGRect(x:0,y:0,width:100,height:50),recording:false)
+        canvas.onAction={_,_ in};canvas.onPreference={_,_ in};canvas.releaseResources()
+        #expect(canvas.image==nil);#expect(canvas.onAction==nil);#expect(canvas.onPreference==nil)
+    }
+    @Test("外壳增加边距和标题栏而保留像素") func shell() {
+        let output=CaptureExport.withShell(image())!
+        #expect(output.width==236);#expect(output.height==164)
+    }
+    @Test("长图像素往返不翻转") func rasterRoundTrip() {
+        let raster=LongCaptureController.raster(image())!
+        let output=LongCaptureController.cgImage(raster)!
+        let actual=LongCaptureController.raster(output)!
+        let same = actual.rgba == raster.rgba; #expect(same)
+    }
+    @Test("双屏大选区可开始长截图并保持单帧内存预算") func longCaptureScale() {
+        let large = CGSize(width:2560,height:1440)
+        let scale = LongCaptureController.captureScale(for:large,nativeScale:2)
+        let config = CaptureResolution.configuration(pointSize:large,pixelScale:scale)
+        #expect(scale > 1 && scale < 2)
+        #expect(config.width * config.height * 4 <= CaptureStitcher.pixelByteLimit / 4)
+        #expect(LongCaptureController.captureScale(for:CGSize(width:800,height:600),nativeScale:2) == 2)
+    }
+    @Test("长图预览由顶部按窗口宽度显示，PNG 保持合成尺寸和像素顺序") func longPreview() throws {
+        let width = 800, height = 1200
+        let context = try #require(CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.blue.cgColor)
+        context.fill(CGRect(x:0,y:600,width:width,height:600))
+        context.setFillColor(NSColor.red.cgColor)
+        context.fill(CGRect(x:0,y:0,width:width,height:600))
+        let image = try #require(context.makeImage())
+        let preview = LongCapturePreview(image:image)
+        preview.frame = CGRect(x:0,y:0,width:300,height:200)
+        preview.tile()
+        let document = try #require(preview.documentView)
+        #expect(document.isFlipped)
+        #expect(document.frame.width == preview.contentSize.width)
+        #expect(document.frame.height == document.frame.width * 1.5)
+        #expect(preview.documentVisibleRect.minY == 0)
+        let png = try #require(CaptureExport.png(image))
+        let reopened = try #require(NSBitmapImageRep(data:png))
+        #expect(reopened.pixelsWide == width && reopened.pixelsHigh == height)
+        #expect(reopened.colorAt(x:20,y:20)?.blueComponent == 1)
+        #expect(reopened.colorAt(x:20,y:height-20)?.redComponent == 1)
+    }
+    @Test("实时预览向两端拼接后仍显示已捕获的整张长图") func livePreviewShowsWholeImage() async throws {
+        func frame(_ start: Int, height: Int = 80) -> CaptureRaster {
+            var bytes = [UInt8]()
+            for row in start..<(start + height) {
+                for column in 0..<48 {
+                    let value = UInt8((row * 71 + column * 37 + row * column * 13) % 251)
+                    bytes += [value,value,value,255]
+                }
+            }
+            return CaptureRaster(width:48,height:height,rgba:bytes)
+        }
+        let worker = LongCaptureWorker()
+        for (start, top, height) in [(40,40,80), (60,40,100), (20,20,120)] {
+            let progress = try #require(await worker.append(frame(start),scrollbarPixels:16))
+            #expect(progress.height == height)
+            let thumbnail = try #require(progress.thumbnail)
+            let visible = try #require(LongCaptureController.raster(thumbnail))
+            #expect(visible.height == height)
+            let matchesWholeImage = visible.rgba == frame(top,height:height).rgba
+            #expect(matchesWholeImage)
+        }
+        let unchanged = try #require(await worker.append(frame(20),scrollbarPixels:16))
+        #expect(unchanged.height == 120)
+        #expect(unchanged.thumbnail == nil)
+    }
+    private func event(_ kind:NSEvent.EventType,_ point:CGPoint,flags:NSEvent.ModifierFlags=[])->NSEvent {
+        NSEvent.mouseEvent(with:kind,location:point,modifierFlags:flags,timestamp:0,windowNumber:0,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+    }
+    @Test("鼠标抬起采用最终点并支持Shift吸附") func mouseFinalPoint() {
+        let canvas=ScreenshotCanvasView(image:image(),frame:CGRect(x:0,y:0,width:100,height:50),recording:false)
+        canvas.selection=canvas.bounds;canvas.tool = .line
+        canvas.mouseDown(with:event(.leftMouseDown,CGPoint(x:10,y:10)))
+        canvas.mouseUp(with:event(.leftMouseUp,CGPoint(x:70,y:20),flags:.shift))
+        #expect(canvas.history.items.count==1)
+        #expect(abs(canvas.history.items[0].points.last!.y-10)<0.001)
+        #expect(canvas.history.items[0].points.last!.x>70)
+    }
+    @Test("步骤删除重排与移动可撤销") func annotationEditing() {
+        var history=CaptureAnnotationHistory()
+        for x:CGFloat in [10,40,70] {history.append(CaptureAnnotation(tool:.step,points:[CGPoint(x:x,y:10)],color:.red,width:3))}
+        history.remove(at:1);#expect(history.items.count==2);#expect(history.stepNumber(at:1)==2)
+        var moved=history.items;moved[1]=moved[1].translated(CGPoint(x:5,y:8));history.commit(moved)
+        #expect(history.items[1].points[0]==CGPoint(x:75,y:18));history.undo();#expect(history.items[1].points[0]==CGPoint(x:70,y:10))
+        history.undo();#expect(history.items.count==3);#expect(history.stepNumber(at:2)==3)
+    }
+    @Test("外壳外围透明，双倍尺度保持原图物理像素") func shellPixels() {
+        let output=CaptureExport.withShell(image(),scale:2)!
+        #expect(output.width==272);#expect(output.height==228)
+        let raster=LongCaptureController.raster(output)!
+        #expect(raster.rgba[3]<10)
+        let content=output.cropping(to:CGRect(x:56,y:112,width:160,height:60))!
+        let expected=LongCaptureController.raster(image().cropping(to:CGRect(x:20,y:20,width:160,height:60))!)!,actual=LongCaptureController.raster(content)!
+        let same=expected.rgba==actual.rgba;#expect(same)
+    }
+
+    @Test("旧版截图工具栏尺寸与控件原生绘制") func legacyToolbarLayout() throws {
+        _ = NSApplication.shared
+        let canvas=ScreenshotCanvasView(image:image(),frame:CGRect(x:0,y:0,width:1000,height:700),recording:false)
+        let window=NSWindow(contentRect:canvas.bounds,styleMask:.borderless,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false;window.contentView=canvas
+        canvas.selection=CGRect(x:130,y:150,width:740,height:400);canvas.tool = .rectangle
+        canvas.mouseDown(with:event(.leftMouseDown,CGPoint(x:200,y:250)))
+        canvas.mouseUp(with:event(.leftMouseUp,CGPoint(x:500,y:420)))
+        canvas.layoutSubtreeIfNeeded()
+        let bars=canvas.subviews.compactMap{$0 as? NSStackView}
+        #expect(bars.count==2);#expect(bars[0].frame.height==38);#expect(bars[1].frame.height==34)
+        #expect(!bars.flatMap(\.arrangedSubviews).contains{$0 is NSPopUpButton})
+        let buttons=bars[0].arrangedSubviews.compactMap{$0 as? CaptureToolbarButton}
+        for title in ["矩形","长截图","取消","贴图","保存","复制"] {
+            #expect(buttons.first(where:{$0.title==title})?.caption == title)
+        }
+        let bitmap=canvas.bitmapImageRepForCachingDisplay(in:canvas.bounds)!
+        canvas.cacheDisplay(in:canvas.bounds,to:bitmap)
+        let file=URL(fileURLWithPath:"/private/tmp/qingbox-capture-style.png")
+        try bitmap.representation(using:.png,properties:[:])!.write(to:file)
+        canvas.releaseResources();window.contentView=nil;window.close()
+    }
+
+}
