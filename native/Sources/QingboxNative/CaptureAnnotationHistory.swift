@@ -4,6 +4,8 @@ import AppKit
     private(set) var items:[CaptureAnnotation]=[]
     private var past:[[CaptureAnnotation]]=[]
     private var future:[[CaptureAnnotation]]=[]
+    var canUndo:Bool {!past.isEmpty}
+    var canRedo:Bool {!future.isEmpty}
     mutating func append(_ item:CaptureAnnotation){commit(items+[item])}
     mutating func commit(_ items:[CaptureAnnotation]){past.append(self.items);self.items=items;future.removeAll()}
     mutating func undo(){guard let previous=past.popLast() else{return};future.append(items);items=previous}

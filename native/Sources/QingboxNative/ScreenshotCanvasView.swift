@@ -44,12 +44,14 @@ enum CaptureTool:String,CaseIterable {case select="选区",rectangle="矩形",li
     private var hover=CGRect.zero
     private var controls:NSStackView?
     private var styleControls:NSStackView?
+    private(set) var tooltipView:CaptureTooltipView?
+    private weak var hoveredButton:CaptureToolbarButton?
     private var tracking:NSTrackingArea?
     override var acceptsFirstResponder:Bool {true}
     init(image:CGImage,frame:CGRect,recording:Bool) {self.image=image;self.recording=recording;super.init(frame:frame);wantsLayer=true}
     required init?(coder:NSCoder){fatalError("不支持从归档创建截图视图")}
     override func updateTrackingAreas() {super.updateTrackingAreas();if let tracking {removeTrackingArea(tracking)};tracking=NSTrackingArea(rect:bounds,options:[.activeAlways,.mouseMoved,.inVisibleRect],owner:self,userInfo:nil);addTrackingArea(tracking!)}
-    func releaseResources() {editor?.delegate=nil;editor?.removeFromSuperview();editor=nil;blurContext?.clearCaches();blurContext=nil;annotationDraft=nil;image=nil;history.clear();draft=nil;controls?.removeFromSuperview();controls=nil;styleControls?.removeFromSuperview();styleControls=nil;onAction=nil;onPreference=nil;if let tracking {removeTrackingArea(tracking)};tracking=nil;needsDisplay=true}
+    func releaseResources() {editor?.delegate=nil;editor?.removeFromSuperview();editor=nil;blurContext?.clearCaches();blurContext=nil;annotationDraft=nil;image=nil;history.clear();draft=nil;hideTooltip();tooltipView?.removeFromSuperview();tooltipView=nil;controls?.removeFromSuperview();controls=nil;styleControls?.removeFromSuperview();styleControls=nil;onAction=nil;onPreference=nil;if let tracking {removeTrackingArea(tracking)};tracking=nil;needsDisplay=true}
     override func draw(_ dirtyRect:NSRect) {
         guard let image else {return}
         NSImage(cgImage:image,size:bounds.size).draw(in:bounds)
@@ -83,7 +85,7 @@ enum CaptureTool:String,CaseIterable {case select="选区",rectangle="矩形",li
     override func mouseDown(with event:NSEvent) {
         selectionNotice = nil
         commitText();window?.makeFirstResponder(self);start=convert(event.locationInWindow,from:nil);original=selection
-        controls?.isHidden=true;styleControls?.isHidden=true
+        controls?.isHidden=true;styleControls?.isHidden=true;hideTooltip()
         selectedAnnotation=history.items.indices.reversed().first {history.items[$0].hit(start)}
         if let selectedAnnotation {
             annotationOrigin=history.items[selectedAnnotation];color=history.items[selectedAnnotation].color;width=history.items[selectedAnnotation].width;annotationDraft=history.items;needsDisplay=true;return
@@ -123,10 +125,10 @@ enum CaptureTool:String,CaseIterable {case select="选区",rectangle="矩形",li
     }
     override func keyDown(with event:NSEvent) {
         if event.keyCode==53,editor != nil {cancelText();return}
-        if [51,117].contains(event.keyCode),let selectedAnnotation {history.remove(at:selectedAnnotation);self.selectedAnnotation=nil;needsDisplay=true;return}
+        if [51,117].contains(event.keyCode),let selectedAnnotation {history.remove(at:selectedAnnotation);self.selectedAnnotation=nil;if !selection.isEmpty {showControls()};needsDisplay=true;return}
         if event.keyCode==53 {onAction?("取消",self);return}
         if event.modifierFlags.contains(.command) {
-            switch event.charactersIgnoringModifiers {case "z": selectedAnnotation=nil;if event.modifierFlags.contains(.shift){history.redo()}else{history.undo()};needsDisplay=true
+            switch event.charactersIgnoringModifiers {case "z": selectedAnnotation=nil;if event.modifierFlags.contains(.shift){history.redo()}else{history.undo()};if !selection.isEmpty {showControls()};needsDisplay=true
             case "c":onAction?("复制",self)
             case "s":onAction?("保存",self)
             default:super.keyDown(with:event)}
@@ -149,59 +151,170 @@ enum CaptureTool:String,CaseIterable {case select="选区",rectangle="矩形",li
         if selector == #selector(NSResponder.cancelOperation(_:)) {cancelText();return true};return false
     }
     private func showControls() {
+        let hoveredTitle=hoveredButton?.title
+        let hoveredInStyle=hoveredButton?.superview === styleControls
+        hideTooltip()
         controls?.removeFromSuperview();styleControls?.removeFromSuperview();styleControls=nil
         guard !selection.isEmpty else{return}
         var views:[NSView]=[]
-        func button(_ title:String,_ symbol:String,caption:String?=nil,width:CGFloat=31)->CaptureToolbarButton {
-            CaptureVisual.button(title,symbol:symbol,caption:caption,width:width,target:self,action:#selector(action(_:)))
+        func attachHover(_ button:CaptureToolbarButton)->CaptureToolbarButton {
+            button.onHoverChange={ [weak self] target,entered in self?.handleButtonHover(target,entered:entered) }
+            return button
+        }
+        func button(_ title:String,_ symbol:String,caption:String?=nil,tip:String?=nil,shortcut:String?=nil,accessibilityLabel:String?=nil,width:CGFloat=31)->CaptureToolbarButton {
+            attachHover(CaptureVisual.button(title,symbol:symbol,caption:caption,tip:tip,shortcut:shortcut,accessibilityLabel:accessibilityLabel,width:width,target:self,action:#selector(action(_:))))
         }
         if recording {
             for (title,symbol,value,width) in [("系统声音","speaker.wave.2",systemAudio,96.0),("麦克风","mic",microphone,83.0),("点击圆圈","target",clicks,96.0)] {
-                let b=button(title,symbol,caption:title,width:width);b.setButtonType(.pushOnPushOff);b.state=value ? .on:.off;views.append(b)
+                let b=button(title,symbol,caption:title,tip:"\(title)：\(value ? "已开启":"未开启")",width:width);b.setButtonType(.pushOnPushOff);b.state=value ? .on:.off;views.append(b)
             }
-            views.append(CaptureVisual.separator());views.append(button("取消","xmark"))
-            let begin=button("开始录制","record.circle.fill",caption:"开始录制",width:104);begin.actionColor=CaptureVisual.recordAction;views.append(begin)
+            views.append(CaptureVisual.separator());views.append(button("取消","xmark",tip:"取消录屏",shortcut:"Esc"))
+            let begin=button("开始录制","record.circle.fill",caption:"开始录制",tip:"开始录制",shortcut:"回车",width:104);begin.actionColor=CaptureVisual.recordAction;views.append(begin)
         } else {
-            let tools:[(CaptureTool,String)]=[(.rectangle,"rectangle"),(.line,"line.diagonal"),(.arrow,"arrow.up.right"),(.pen,"scribble"),(.text,"textformat"),(.step,"1.circle"),(.blur,"rectangle.dashed"),(.cover,"rectangle.fill")]
-            for (index,pair) in tools.enumerated() {
-                let title = pair.0.rawValue
-                let b=CaptureVisual.button(title,symbol:pair.1,caption:title,width:62,target:self,action:#selector(chooseTool(_:)));b.tag=index
-                b.state=tool==pair.0 || (pair.0 == .line && tool == .wave) ? .on:.off;views.append(b)
+            let tools:[(CaptureTool,String,String)]=[
+                (.rectangle,"rectangle","矩形"),
+                (.line,tool == .wave ? "waveform.path":"line.diagonal",tool == .wave ? "波浪线 · 按住 ⇧ 吸附角度":"直线 / 波浪线 · 按住 ⇧ 吸附角度"),
+                (.arrow,"arrow.up.right","箭头 · 按住 ⇧ 吸附角度"),
+                (.pen,"scribble","画笔"),
+                (.text,"textformat","文字"),
+                (.step,"1.circle","步骤序号"),
+                (.blur,"checkerboard.rectangle","模糊马赛克"),
+                (.cover,"rectangle.fill","实色遮盖")
+            ]
+            for (index,item) in tools.enumerated() {
+                let title=item.0.rawValue
+                let b=attachHover(CaptureVisual.button(title,symbol:item.1,tip:item.2,accessibilityLabel:title,width:31,target:self,action:#selector(chooseTool(_:))));b.tag=index
+                b.state=tool==item.0 || (item.0 == .line && tool == .wave) ? .on:.off;views.append(b)
             }
-            views.append(CaptureVisual.separator());views += [button("撤销","arrow.uturn.backward",caption:"撤销",width:62),button("重做","arrow.uturn.forward",caption:"重做",width:62)]
             views.append(CaptureVisual.separator())
-            let frame=CaptureVisual.button("外壳",caption:"外壳",width:68,target:self,action:#selector(action(_:)));frame.switchTrack=true;frame.setButtonType(.pushOnPushOff);frame.state=shell ? .on:.off;views.append(frame)
-            let long=button("长截图","arrow.down.to.line.compact",caption:"长截图",width:77)
-            long.isEnabled=history.items.isEmpty
-            if !long.isEnabled { long.toolTip = "撤销标注后可使用长截图" }
-            views += [long,button("贴图","pin",caption:"贴图",width:62),button("取消","xmark",caption:"取消",width:62),button("保存","arrow.down.to.line",caption:"保存",width:62)]
-            let done=button("复制","doc.on.doc",caption:"复制",width:62);done.actionColor=CaptureVisual.accent;views.append(done)
+            let undoButton=button("撤销","arrow.uturn.backward",tip:"撤销",shortcut:"⌘Z")
+            undoButton.isEnabled=history.canUndo
+            let redoButton=button("重做","arrow.uturn.forward",tip:"重做",shortcut:"⌘⇧Z")
+            redoButton.isEnabled=history.canRedo
+            views += [undoButton,redoButton]
+            views.append(CaptureVisual.separator())
+            let frameTip=shell ? "窗口外壳：已开启 · 复制或保存时添加":"窗口外壳：未开启 · 复制或保存时添加"
+            let frame=button("外壳","macwindow",tip:frameTip,accessibilityLabel:"窗口外壳",width:31)
+            frame.setButtonType(.pushOnPushOff);frame.state=shell ? .on:.off
+            let longEnabled=history.items.isEmpty
+            let long=button("长截图","rectangle.expand.vertical",tip:longEnabled ? "长截图 · 滚动自动拼接":"撤销标注后可使用长截图",accessibilityLabel:"长截图",width:31)
+            long.isEnabled=longEnabled
+            let pin=button("贴图","pin",tip:"贴图 · 钉在屏幕上",accessibilityLabel:"贴图",width:31)
+            views += [frame,long,pin]
+            views.append(CaptureVisual.separator())
+            let cancel=button("取消","xmark",tip:"取消",shortcut:"Esc",width:31)
+            let save=button("保存","arrow.down.to.line",tip:"保存",shortcut:"⌘S",width:31)
+            let done=button("复制","doc.on.doc",tip:"复制到剪贴板",shortcut:"回车 / ⌘C",accessibilityLabel:"复制",width:34);done.actionColor=CaptureVisual.accent
+            views += [cancel,save,done]
         }
         let stack=CaptureVisual.bar(views),size=stack.fittingSize
-        let y=selection.minY>=54 ? selection.minY-46:bounds.height-selection.maxY>=54 ? selection.maxY+8:selection.minY+8
-        stack.frame=CGRect(x:max(8,min(bounds.width-size.width-8,selection.maxX-size.width)),y:y,width:size.width,height:38)
+        let y=selection.minY>=54 ? selection.minY-46:bounds.height-selection.maxY>=54 ? selection.maxY+8:max(8,min(bounds.height-46,selection.minY+8))
+        let maxX=max(8,bounds.width-size.width-8)
+        stack.frame=CGRect(x:max(8,min(maxX,selection.maxX-size.width)),y:y,width:size.width,height:38)
         addSubview(stack);controls=stack
         if !recording && (tool != .select || selectedAnnotation != nil) {showStyleControls(below:stack)}
+        if let hoveredTitle {
+            let container=hoveredInStyle ? styleControls:controls
+            if let matched=container?.arrangedSubviews.compactMap({$0 as? CaptureToolbarButton}).first(where:{$0.title == hoveredTitle}) {
+                layoutSubtreeIfNeeded()
+                hoveredButton=matched
+                showTooltip(for:matched)
+            }
+        }
     }
     private func showStyleControls(below toolbar:NSView) {
         let styleTool=selectedAnnotation.flatMap {history.items.indices.contains($0) ? history.items[$0].tool:nil} ?? tool
         var views:[NSView]=[]
+        func attachHover(_ button:CaptureToolbarButton)->CaptureToolbarButton {
+            button.onHoverChange={ [weak self] target,entered in self?.handleButtonHover(target,entered:entered) }
+            return button
+        }
         if styleTool != .blur {
             for (index,color) in CaptureVisual.colors.enumerated() {
-                let b=CaptureVisual.button("标注颜色",width:24,target:self,action:#selector(chooseColor(_:)));b.swatch=color;b.tag=index;b.state=self.color==color ? .on:.off;views.append(b)
+                let name=CaptureVisual.colorNames[index]
+                let b=attachHover(CaptureVisual.button(name,tip:"颜色：\(name)",accessibilityLabel:"颜色 \(name)",width:24,target:self,action:#selector(chooseColor(_:))));b.swatch=color;b.tag=index;b.state=self.color==color ? .on:.off;views.append(b)
             }
             views.append(CaptureVisual.separator())
         }
+        let sizePrefix=styleTool == .text ? "字号":styleTool == .blur ? "模糊":"粗细"
         for (index,size) in [2.0,4.0,6.0].enumerated() {
-            let b=CaptureVisual.button(["细","中","粗"][index],width:26,target:self,action:#selector(chooseWidth(_:)));b.dotSize=CGFloat(4+index*4);b.tag=index;b.state=width==size ? .on:.off;views.append(b)
+            let label=["细","中","粗"][index]
+            let b=attachHover(CaptureVisual.button(label,tip:"\(sizePrefix)：\(label)",accessibilityLabel:"\(sizePrefix)：\(label)",width:26,target:self,action:#selector(chooseWidth(_:))));b.dotSize=CGFloat(4+index*4);b.tag=index;b.state=width==size ? .on:.off;views.append(b)
         }
         if [.line,.wave].contains(styleTool) {
             views.append(CaptureVisual.separator())
-            for (index,symbol) in ["line.diagonal","waveform.path"].enumerated() {let b=CaptureVisual.button(index==0 ? "直线":"波浪线",symbol:symbol,width:28,target:self,action:#selector(chooseLine(_:)));b.tag=index;b.state=(tool == .wave)==(index==1) ? .on:.off;views.append(b)}
+            for (index,symbol) in ["line.diagonal","waveform.path"].enumerated() {
+                let name=index==0 ? "直线":"波浪线"
+                let b=attachHover(CaptureVisual.button(name,symbol:symbol,tip:name,accessibilityLabel:name,width:28,target:self,action:#selector(chooseLine(_:))));b.tag=index;b.state=(tool == .wave)==(index==1) ? .on:.off;views.append(b)
+            }
         }
         let style=CaptureVisual.bar(views,height:34,radius:8),size=style.fittingSize
-        style.frame=CGRect(x:toolbar.frame.minX,y:toolbar.frame.minY>=48 ? toolbar.frame.minY-40:toolbar.frame.maxY+6,width:size.width,height:34)
+        let styleX=max(8,min(max(8,bounds.width-size.width-8),toolbar.frame.minX))
+        let styleY=toolbar.frame.minY>=48 ? toolbar.frame.minY-40:min(bounds.height-42,toolbar.frame.maxY+6)
+        style.frame=CGRect(x:styleX,y:styleY,width:size.width,height:34)
         addSubview(style);styleControls=style
+    }
+    private func handleButtonHover(_ button:CaptureToolbarButton,entered:Bool) {
+        if !entered {
+            if hoveredButton === button {hideTooltip()}
+            return
+        }
+        hoveredButton=button
+        showTooltip(for:button)
+    }
+    private func hideTooltip() {
+        hoveredButton=nil
+        tooltipView?.isHidden=true
+    }
+    private func showTooltip(for button:CaptureToolbarButton) {
+        guard !button.tipTitle.isEmpty,button.superview != nil else {hideTooltip();return}
+        let tip:CaptureTooltipView
+        if let existing=tooltipView {
+            tip=existing
+        } else {
+            let created=CaptureTooltipView(frame:.zero)
+            tooltipView=created
+            tip=created
+        }
+        tip.update(title:button.tipTitle,shortcut:button.shortcutHint)
+        let tipSize=tip.preferredSize()
+        let buttonRect=convert(button.bounds,from:button)
+        let maxX=max(8,bounds.width-tipSize.width-8)
+        let x=max(8,min(maxX,buttonRect.midX-tipSize.width/2))
+        let barFrame=button.superview?.frame ?? buttonRect
+        let siblingFrame:CGRect?=(button.superview === controls)
+            ? styleControls.flatMap {$0.isHidden ? nil:$0.frame}
+            : controls.flatMap {$0.isHidden ? nil:$0.frame}
+        let aboveY=barFrame.maxY+6
+        let belowY=barFrame.minY-tipSize.height-6
+        func fits(_ y:CGFloat)->Bool {
+            guard y >= 8 && y+tipSize.height <= bounds.height-8 else {return false}
+            if let sibling=siblingFrame {
+                let candidate=CGRect(x:x,y:y,width:tipSize.width,height:tipSize.height)
+                if candidate.intersects(sibling.insetBy(dx:-2,dy:-2)) {return false}
+            }
+            return true
+        }
+        let y:CGFloat
+        if button.superview === styleControls,let controls,barFrame.maxY <= controls.frame.minY {
+            if fits(belowY) {y=belowY}
+            else if fits(controls.frame.maxY+6) {y=controls.frame.maxY+6}
+            else {y=max(8,min(bounds.height-tipSize.height-8,aboveY))}
+        } else if fits(aboveY) {
+            y=aboveY
+        } else if fits(belowY) {
+            y=belowY
+        } else if let sibling=siblingFrame {
+            let overSibling=sibling.maxY+6
+            let underSibling=sibling.minY-tipSize.height-6
+            y=overSibling+tipSize.height <= bounds.height-8 ? overSibling:max(8,underSibling)
+        } else {
+            y=max(8,min(bounds.height-tipSize.height-8,aboveY))
+        }
+        tip.frame=CGRect(x:x.rounded(.toNearestOrAwayFromZero),y:y.rounded(.toNearestOrAwayFromZero),width:tipSize.width,height:tipSize.height)
+        if tip.superview !== self {addSubview(tip)}
+        else {addSubview(tip,positioned:.above,relativeTo:nil)}
+        tip.isHidden=false
     }
     @objc private func chooseTool(_ sender:NSButton) {
         commitText();selectedAnnotation=nil

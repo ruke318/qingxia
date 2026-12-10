@@ -118,7 +118,7 @@ import QingboxCore
         let same=expected.rgba==actual.rgba;#expect(same)
     }
 
-    @Test("旧版截图工具栏尺寸与控件原生绘制") func legacyToolbarLayout() throws {
+    @Test("截图工具栏保持紧凑纯图标布局并保留完整无障碍与提示信息") func legacyToolbarLayout() throws {
         _ = NSApplication.shared
         let canvas=ScreenshotCanvasView(image:image(),frame:CGRect(x:0,y:0,width:1000,height:700),recording:false)
         let window=NSWindow(contentRect:canvas.bounds,styleMask:.borderless,backing:.buffered,defer:false)
@@ -129,15 +129,83 @@ import QingboxCore
         canvas.layoutSubtreeIfNeeded()
         let bars=canvas.subviews.compactMap{$0 as? NSStackView}
         #expect(bars.count==2);#expect(bars[0].frame.height==38);#expect(bars[1].frame.height==34)
+        #expect(bars[0].frame.width < 600)
+        #expect(bars[0].frame.minX >= 8 && bars[0].frame.maxX <= canvas.bounds.width - 8)
+        #expect(bars[1].frame.minX >= 8 && bars[1].frame.maxX <= canvas.bounds.width - 8)
         #expect(!bars.flatMap(\.arrangedSubviews).contains{$0 is NSPopUpButton})
         let buttons=bars[0].arrangedSubviews.compactMap{$0 as? CaptureToolbarButton}
-        for title in ["矩形","长截图","取消","贴图","保存","复制"] {
-            #expect(buttons.first(where:{$0.title==title})?.caption == title)
+        #expect(buttons.count == 16)
+        for button in buttons {
+            #expect(button.caption == nil)
+            #expect(!(button.symbol ?? "").isEmpty)
+            #expect(!(button.toolTip ?? "").isEmpty)
+            #expect(!(button.accessibilityLabel() ?? "").isEmpty)
         }
+        let byTitle = Dictionary(uniqueKeysWithValues: buttons.map { ($0.title, $0) })
+        #expect(byTitle["模糊"]?.symbol == "checkerboard.rectangle")
+        #expect(byTitle["外壳"]?.symbol == "macwindow")
+        #expect(byTitle["外壳"]?.accessibilityLabel() == "窗口外壳")
+        #expect(byTitle["长截图"]?.symbol == "rectangle.expand.vertical")
+        #expect(byTitle["保存"]?.symbol == "arrow.down.to.line")
+        #expect(byTitle["长截图"]?.symbol != byTitle["保存"]?.symbol)
+        #expect(byTitle["复制"]?.actionColor != nil)
+        #expect(byTitle["撤销"]?.isEnabled == true)
+        #expect(byTitle["重做"]?.isEnabled == false)
+        #expect(byTitle["长截图"]?.isEnabled == false)
+        #expect(byTitle["撤销"]?.toolTip == "撤销（⌘Z）")
+        #expect(byTitle["保存"]?.toolTip == "保存（⌘S）")
+        #expect(byTitle["复制"]?.toolTip == "复制到剪贴板（回车 / ⌘C）")
         let bitmap=canvas.bitmapImageRepForCachingDisplay(in:canvas.bounds)!
         canvas.cacheDisplay(in:canvas.bounds,to:bitmap)
         let file=URL(fileURLWithPath:"/private/tmp/qingbox-capture-style.png")
         try bitmap.representation(using:.png,properties:[:])!.write(to:file)
+        canvas.releaseResources();window.contentView=nil;window.close()
+    }
+
+    @Test("悬停按钮即时显示浮层中文提示与快捷键，并在边缘自动防溢出") func toolbarHoverTooltipAndClamping() throws {
+        _ = NSApplication.shared
+        let canvas=ScreenshotCanvasView(image:image(),frame:CGRect(x:0,y:0,width:620,height:420),recording:false)
+        let window=NSWindow(contentRect:canvas.bounds,styleMask:.borderless,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false;window.contentView=canvas
+        canvas.selection=CGRect(x:500,y:340,width:110,height:70);canvas.tool = .rectangle
+        canvas.mouseDown(with:event(.leftMouseDown,CGPoint(x:510,y:350)))
+        canvas.mouseUp(with:event(.leftMouseUp,CGPoint(x:590,y:395)))
+        canvas.layoutSubtreeIfNeeded()
+        let bars=canvas.subviews.compactMap{$0 as? NSStackView}
+        #expect(bars.count == 2)
+        #expect(bars[0].frame.minX >= 8 && bars[0].frame.maxX <= canvas.bounds.width - 8)
+        #expect(bars[1].frame.minX >= 8 && bars[1].frame.maxX <= canvas.bounds.width - 8)
+        let buttons=bars[0].arrangedSubviews.compactMap{$0 as? CaptureToolbarButton}
+        let copyButton=try #require(buttons.first(where:{$0.title == "复制"}))
+        let enter=NSEvent.enterExitEvent(with:.mouseEntered,location:.zero,modifierFlags:[],timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,trackingNumber:1,userData:nil)!
+        let exit=NSEvent.enterExitEvent(with:.mouseExited,location:.zero,modifierFlags:[],timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:2,trackingNumber:1,userData:nil)!
+        copyButton.mouseEntered(with:enter)
+        let tip=try #require(canvas.tooltipView)
+        #expect(!tip.isHidden)
+        #expect(tip.displayText == "复制到剪贴板（回车 / ⌘C）")
+        #expect(tip.frame.minX >= 8 && tip.frame.maxX <= canvas.bounds.width - 8)
+        #expect(tip.frame.minY >= 8 && tip.frame.maxY <= canvas.bounds.height - 8)
+        #expect(!tip.frame.intersects(bars[0].frame))
+        #expect(!tip.frame.intersects(bars[1].frame))
+        // 禁用的长截图按钮悬停时仍清晰说明原因
+        let longButton=try #require(buttons.first(where:{$0.title == "长截图"}))
+        #expect(!longButton.isEnabled)
+        longButton.mouseEntered(with:enter)
+        #expect(!tip.isHidden)
+        #expect(tip.displayText == "撤销标注后可使用长截图")
+        // 点击外壳开关后悬停提示即时更新状态
+        var savedShell:Bool?
+        canvas.onPreference={ key,value in if key == "shell" { savedShell = value } }
+        let shellButton=try #require(buttons.first(where:{$0.title == "外壳"}))
+        shellButton.mouseEntered(with:enter)
+        #expect(tip.displayText.contains("未开启"))
+        shellButton.performClick(nil)
+        #expect(savedShell == true)
+        #expect(!tip.isHidden)
+        #expect(tip.displayText.contains("已开启"))
+        let rebuiltShell=try #require(canvas.subviews.compactMap{$0 as? NSStackView}.first?.arrangedSubviews.compactMap{$0 as? CaptureToolbarButton}.first(where:{$0.title == "外壳"}))
+        rebuiltShell.mouseExited(with:exit)
+        #expect(tip.isHidden)
         canvas.releaseResources();window.contentView=nil;window.close()
     }
 
