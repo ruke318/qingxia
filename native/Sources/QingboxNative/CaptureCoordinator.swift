@@ -129,11 +129,11 @@ import QingboxCore
             long.start()
             return
         }
-        guard let image=view.export() else{onNotice?("请先选择截图区域");return}
+        guard let image=view.export(includeShell:action != "贴图") else{onNotice?("请先选择截图区域");return}
         switch action {
         case "复制":CaptureExport.copy(image);cancel()
         case "保存":CaptureExport.save(image,window:view.window) { [weak self] saved in guard let self,self.state.acceptsSaveCompletion(saved,generation:generation) else{return};self.cancel() }
-        case "贴图":let pin=PinController(image:image,frame:view.selection.offsetBy(dx:screen.frame.minX,dy:screen.frame.minY));pins.append(pin);pin.onClose={ [weak self,weak pin] in self?.pins.removeAll{$0 === pin} };pin.show();cancel()
+        case "贴图":let pin=PinController(image:image,frame:view.pinFrame(for:image,on:screen.frame));pins.append(pin);pin.onClose={ [weak self,weak pin] in self?.pins.removeAll{$0 === pin} };pin.show();cancel()
         default:break
         }
     }

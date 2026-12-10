@@ -374,7 +374,7 @@ enum CaptureTool:String,CaseIterable {case select="选区",rectangle="矩形",li
         case .select:break
         }
     }
-    func export()->CGImage? {
+    func export(includeShell:Bool=true)->CGImage? {
         commitText();guard let image,!selection.isEmpty else{return nil}
         let scale=CGFloat(image.width)/bounds.width, crop=CaptureGeometry.pixelRect(selection,screen:bounds,pixels:CGSize(width:image.width,height:image.height))
         guard let context=CGContext(data:nil,width:image.width,height:image.height,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
@@ -382,7 +382,14 @@ enum CaptureTool:String,CaseIterable {case select="选区",rectangle="矩形",li
         NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current=NSGraphicsContext(cgContext:context,flipped:false)
         for (index,var item) in history.items.enumerated() {if item.tool == .step {item.text=String(history.stepNumber(at:index))};paint(item)};NSGraphicsContext.restoreGraphicsState()
         guard let result=context.makeImage()?.cropping(to:crop) else{return nil}
-        return shell ? CaptureExport.withShell(result,scale:scale):result
+        return includeShell && shell ? CaptureExport.withShell(result,scale:scale):result
+    }
+    func pinFrame(for exported:CGImage,on screenFrame:CGRect)->CGRect {
+        guard let image,bounds.width>0,bounds.height>0 else{return selection.offsetBy(dx:screenFrame.minX,dy:screenFrame.minY)}
+        let sx=CGFloat(image.width)/bounds.width,sy=CGFloat(image.height)/bounds.height
+        let full=CGRect(x:0,y:0,width:image.width,height:image.height)
+        let crop=CaptureGeometry.pixelRect(selection,screen:bounds,pixels:full.size).intersection(full)
+        return CGRect(x:screenFrame.minX+crop.minX/sx,y:screenFrame.minY+bounds.height-crop.maxY/sy,width:CGFloat(exported.width)/sx,height:CGFloat(exported.height)/sy)
     }
 }
 private extension NSBezierPath {func withWidth(_ value:CGFloat)->NSBezierPath {lineWidth=value;return self}}

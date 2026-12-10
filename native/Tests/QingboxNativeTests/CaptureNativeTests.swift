@@ -209,4 +209,96 @@ import QingboxCore
         canvas.releaseResources();window.contentView=nil;window.close()
     }
 
+    @Test("开启外壳时贴图导出不含外壳且按物理像素 1:1 对齐") func pinExportExcludesShellAndAlignsToPixels() throws {
+        let retinaCanvas=ScreenshotCanvasView(image:image(),frame:CGRect(x:0,y:0,width:100,height:50),recording:false)
+        retinaCanvas.shell=true
+        retinaCanvas.selection=CGRect(x:10.3,y:25.4,width:40.3,height:24.1)
+        let copyOutput=try #require(retinaCanvas.export())
+        let pinOutput=try #require(retinaCanvas.export(includeShell:false))
+        #expect(pinOutput.width == 82 && pinOutput.height == 49)
+        #expect(copyOutput.width > pinOutput.width && copyOutput.height > pinOutput.height)
+        let pinFrame=retinaCanvas.pinFrame(for:pinOutput,on:CGRect(x:-1440,y:100,width:100,height:50))
+        #expect(abs(pinFrame.minX - (-1430.0)) < 0.001)
+        #expect(abs(pinFrame.minY - 125.0) < 0.001)
+        #expect(abs(pinFrame.width - 41.0) < 0.001)
+        #expect(abs(pinFrame.height - 24.5) < 0.001)
+
+        let standardCanvas=ScreenshotCanvasView(image:image(),frame:CGRect(x:0,y:0,width:200,height:100),recording:false)
+        standardCanvas.shell=true
+        standardCanvas.selection=CGRect(x:20,y:10,width:90,height:40)
+        let standardPin=try #require(standardCanvas.export(includeShell:false))
+        #expect(standardPin.width == 90 && standardPin.height == 40)
+        let standardFrame=standardCanvas.pinFrame(for:standardPin,on:CGRect(x:500,y:0,width:200,height:100))
+        #expect(standardFrame == CGRect(x:520,y:10,width:90,height:40))
+    }
+
+    @Test("贴图滚轮忽略零增量、惯性阶段、横滑及过密事件，且支持还原 100%") func pinScrollFilteringAndReset() throws {
+        _ = NSApplication.shared
+        let initial=CGRect(x:100,y:100,width:200,height:100)
+        let pin=PinController(image:image(),frame:initial)
+        defer{pin.close()}
+        let panel=try #require(pin.panel)
+        let view=try #require(panel.contentView as? PinImageView)
+        let baseline=panel.frame
+        // 零增量（包括真实横向滚轮 NSEvent）与惯性/手势结束阶段均不改变尺寸
+        view.handleScroll(deltaY:0,timestamp:1.0)
+        #expect(panel.frame == baseline)
+        if let cgEvent=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:0,wheel2:12,wheel3:0),let nsEvent=NSEvent(cgEvent:cgEvent) {
+            view.scrollWheel(with:nsEvent)
+            #expect(panel.frame == baseline)
+        }
+        view.handleScroll(deltaY:-10,momentumPhase:.changed,timestamp:1.1)
+        #expect(panel.frame == baseline)
+        view.handleScroll(deltaY:-10,phase:.ended,timestamp:1.2)
+        #expect(panel.frame == baseline)
+        view.handleScroll(deltaY:-10,phase:.cancelled,timestamp:1.3)
+        #expect(panel.frame == baseline)
+        view.handleScroll(deltaY:-10,phase:.mayBegin,timestamp:1.4)
+        #expect(panel.frame == baseline)
+        view.handleScroll(deltaX:16,deltaY:-2,hasPreciseDeltas:true,timestamp:1.5)
+        #expect(panel.frame == baseline)
+        // 正常滚动放大并受 30ms 节流约束（AppKit 窗口原点按整点对齐，奇数高度增量中心最多偏差 0.5pt）
+        view.handleScroll(deltaY:1,timestamp:2.0)
+        let zoomed=panel.frame
+        #expect(abs(zoomed.width - 210) < 0.01 && abs(zoomed.height - 105) < 0.01)
+        #expect(abs(zoomed.midX - baseline.midX) <= 0.5 && abs(zoomed.midY - baseline.midY) <= 0.5)
+        view.handleScroll(deltaY:1,timestamp:2.01)
+        #expect(panel.frame == zoomed)
+        // 反向滚回精确还原 100%，右键/快捷键还原亦保持居中原尺寸
+        view.handleScroll(deltaY:-1,timestamp:2.05)
+        #expect(abs(panel.frame.width - baseline.width) < 0.01 && abs(panel.frame.height - baseline.height) < 0.01)
+        view.handleScroll(deltaY:1,timestamp:2.10)
+        #expect(panel.frame.width > baseline.width)
+        view.resetScale()
+        #expect(abs(panel.frame.width - baseline.width) < 0.01 && abs(panel.frame.height - baseline.height) < 0.01)
+    }
+
+    @Test("宽于 2000pt 的贴图缩放不被截断，最短边不小于 40pt 且保持纵横比") func pinScrollBoundsAndAspectRatio() throws {
+        _ = NSApplication.shared
+        let wide=CGRect(x:0,y:0,width:2400,height:1200)
+        let wideZoomIn=PinController.scaledFrame(from:wide,originalSize:wide.size,factor:1.05)
+        #expect(abs(wideZoomIn.width - 2520) < 0.01 && abs(wideZoomIn.height - 1260) < 0.01)
+        let wideZoomOut=PinController.scaledFrame(from:wide,originalSize:wide.size,factor:1/1.05)
+        #expect(wideZoomOut.width > 2280 && abs(wideZoomOut.width/wideZoomOut.height - 2) < 0.001)
+
+        let pin=PinController(image:image(),frame:CGRect(x:0,y:0,width:2200,height:1100))
+        defer{pin.close()}
+        let panel=try #require(pin.panel)
+        let view=try #require(panel.contentView as? PinImageView)
+        view.handleScroll(deltaY:1,timestamp:3.0)
+        #expect(panel.frame.width > 2200 && abs(panel.frame.width - 2310) < 1)
+
+        let landscapeMin=PinController.scaledFrame(from:CGRect(x:0,y:0,width:200,height:100),originalSize:CGSize(width:200,height:100),factor:0.01)
+        #expect(abs(landscapeMin.width - 80) < 0.01 && abs(landscapeMin.height - 40) < 0.01)
+
+        let portraitMin=PinController.scaledFrame(from:CGRect(x:0,y:0,width:100,height:200),originalSize:CGSize(width:100,height:200),factor:0.01)
+        #expect(abs(portraitMin.width - 40) < 0.01 && abs(portraitMin.height - 80) < 0.01)
+
+        let tinyShrink=PinController.scaledFrame(from:CGRect(x:0,y:0,width:30,height:20),originalSize:CGSize(width:30,height:20),factor:0.95)
+        #expect(abs(tinyShrink.width - 30) < 0.01 && abs(tinyShrink.height - 20) < 0.01)
+
+        let maxZoom=PinController.scaledFrame(from:CGRect(x:0,y:0,width:200,height:100),originalSize:CGSize(width:200,height:100),factor:10)
+        #expect(abs(maxZoom.width - 800) < 0.01 && abs(maxZoom.height - 400) < 0.01)
+    }
+
 }
