@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import CoreText
 import QingboxCore
 
 @MainActor final class CapturePanel: NSPanel {
@@ -361,8 +362,10 @@ enum CaptureTool:String,CaseIterable {case select="选区",rectangle="矩形",li
             ctx.saveGState();ctx.clip(to:r);ctx.draw(blurred,in:r);ctx.restoreGState()
         case .text:a.text.draw(at:first,withAttributes:[.font:NSFont.systemFont(ofSize:16+a.width*2),.foregroundColor:a.color])
         case .step:
-            let circle=CGRect(x:first.x-13,y:first.y-13,width:26,height:26);NSBezierPath(ovalIn:circle).fill()
-            a.text.draw(at:CGPoint(x:first.x-5,y:first.y-8),withAttributes:[.font:NSFont.boldSystemFont(ofSize:14),.foregroundColor:NSColor.white])
+            let circle=StepBadgeLayout.circleRect(centeredAt:first);NSBezierPath(ovalIn:circle).fill()
+            if let ctx=NSGraphicsContext.current?.cgContext,let badge=StepBadgeLayout.make(text:a.text,center:first) {
+                badge.draw(in:ctx,isFlipped:NSGraphicsContext.current?.isFlipped ?? false)
+            }
         case .wave:
             let dx=last.x-first.x,dy=last.y-first.y,length=max(1,hypot(dx,dy));path.move(to:first)
             for i in 1...max(1,Int(length)) {let t=CGFloat(i)/length,offset=sin(t*length/4)*3;path.line(to:CGPoint(x:first.x+dx*t-dy/length*offset,y:first.y+dy*t+dx/length*offset))};path.stroke()
@@ -393,6 +396,72 @@ enum CaptureTool:String,CaseIterable {case select="选区",rectangle="矩形",li
     }
 }
 private extension NSBezierPath {func withWidth(_ value:CGFloat)->NSBezierPath {lineWidth=value;return self}}
+@MainActor struct StepBadgeLayout {
+    static let diameter:CGFloat=26
+    static let radius:CGFloat=diameter/2
+    static let maxCornerRadius:CGFloat=10
+    static let maxContentWidth:CGFloat=19
+    static let minimumFontSize:CGFloat=6
+    let text:String
+    let center:CGPoint
+    let fontSize:CGFloat
+    let glyphBounds:CGRect
+    let textOrigin:CGPoint
+    let visualRect:CGRect
+    let line:CTLine
+    static func circleRect(centeredAt center:CGPoint)->CGRect {
+        CGRect(x:center.x-radius,y:center.y-radius,width:diameter,height:diameter)
+    }
+    static func baseFontSize(for text:String)->CGFloat {
+        switch text.count {
+        case ...1: return 13.5
+        case 2: return 12
+        default: return 9.5
+        }
+    }
+    static func make(text:String,center:CGPoint)->StepBadgeLayout? {
+        guard !text.isEmpty else {return nil}
+        var (fontSize,line,glyphBounds)=measure(text:text,fontSize:baseFontSize(for:text))
+        if !glyphBounds.isEmpty {
+            let cornerRadius=hypot(glyphBounds.width/2,glyphBounds.height/2)
+            let cornerScale=cornerRadius>maxCornerRadius ? maxCornerRadius/cornerRadius : 1
+            let widthScale=glyphBounds.width>maxContentWidth ? maxContentWidth/glyphBounds.width : 1
+            let scale=min(cornerScale,widthScale)
+            if scale<1 {
+                let fitted=max(minimumFontSize,(fontSize*scale*2).rounded(.down)/2)
+                (fontSize,line,glyphBounds)=measure(text:text,fontSize:fitted)
+            }
+        }
+        let textOrigin=CGPoint(x:center.x-glyphBounds.midX,y:center.y-glyphBounds.midY)
+        let visualRect=glyphBounds.offsetBy(dx:textOrigin.x,dy:textOrigin.y)
+        return StepBadgeLayout(text:text,center:center,fontSize:fontSize,glyphBounds:glyphBounds,textOrigin:textOrigin,visualRect:visualRect,line:line)
+    }
+    private static func measure(text:String,fontSize:CGFloat)->(CGFloat,CTLine,CGRect) {
+        let font=NSFont.boldSystemFont(ofSize:fontSize)
+        let attributes:[NSAttributedString.Key:Any]=[
+            .font:font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String):NSColor.white.cgColor
+        ]
+        let line=CTLineCreateWithAttributedString(NSAttributedString(string:text,attributes:attributes))
+        var bounds=CTLineGetBoundsWithOptions(line,.useGlyphPathBounds)
+        if bounds.isEmpty {bounds=CTLineGetBoundsWithOptions(line,[])}
+        return (fontSize,line,bounds)
+    }
+    func draw(in context:CGContext,isFlipped:Bool=false) {
+        context.saveGState()
+        if isFlipped {
+            context.translateBy(x:center.x,y:center.y)
+            context.scaleBy(x:1,y:-1)
+            context.translateBy(x:-center.x,y:-center.y)
+        }
+        context.setShouldAntialias(true)
+        context.setShouldSmoothFonts(false)
+        context.textMatrix = .identity
+        context.textPosition=textOrigin
+        CTLineDraw(line,context)
+        context.restoreGState()
+    }
+}
 @MainActor enum CaptureExport {
     static func png(_ image:CGImage)->Data? {NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])}
     static func copy(_ image:CGImage) {guard let data=png(image) else{return};NSPasteboard.general.clearContents();NSPasteboard.general.setData(data,forType:.png)}

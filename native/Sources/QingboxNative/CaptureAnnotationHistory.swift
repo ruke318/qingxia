@@ -18,7 +18,7 @@ import AppKit
     var bounds:CGRect {
         guard let first=points.first else{return .zero}
         if tool == .text {let size=text.size(withAttributes:[.font:NSFont.systemFont(ofSize:16+width*2)]);return CGRect(origin:first,size:size)}
-        if tool == .step {return CGRect(x:first.x-13,y:first.y-13,width:26,height:26)}
+        if tool == .step {return StepBadgeLayout.circleRect(centeredAt:first)}
         let xs=points.map(\.x),ys=points.map(\.y)
         return CGRect(x:xs.min() ?? 0,y:ys.min() ?? 0,width:(xs.max() ?? 0)-(xs.min() ?? 0),height:(ys.max() ?? 0)-(ys.min() ?? 0))
     }

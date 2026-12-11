@@ -301,4 +301,145 @@ import QingboxCore
         #expect(abs(maxZoom.width - 800) < 0.01 && abs(maxZoom.height - 400) < 0.01)
     }
 
+    @Test("步骤编号排版按字形光学边界居中且多位数自适应缩放不贴边") func stepBadgeLayoutCenteringAndSizing() throws {
+        let center=CGPoint(x:120,y:80)
+        let samples=["1","7","8","9","10","15","25","88","100","888","1000"]
+        var layouts:[String:StepBadgeLayout]=[:]
+        for label in samples {
+            let layout=try #require(StepBadgeLayout.make(text:label,center:center))
+            layouts[label]=layout
+            #expect(abs(layout.visualRect.midX - center.x) < 0.001)
+            #expect(abs(layout.visualRect.midY - center.y) < 0.001)
+            let cornerRadius=hypot(layout.visualRect.width/2,layout.visualRect.height/2)
+            #expect(cornerRadius <= StepBadgeLayout.maxCornerRadius + 0.25)
+            #expect(layout.visualRect.width <= StepBadgeLayout.maxContentWidth + 0.25)
+            #expect(layout.visualRect.minX > center.x - StepBadgeLayout.radius + 2.5)
+            #expect(layout.visualRect.maxX < center.x + StepBadgeLayout.radius - 2.5)
+            #expect(layout.visualRect.minY > center.y - StepBadgeLayout.radius + 2.5)
+            #expect(layout.visualRect.maxY < center.y + StepBadgeLayout.radius - 2.5)
+        }
+        #expect(layouts["1"]!.fontSize > layouts["25"]!.fontSize)
+        #expect(layouts["25"]!.fontSize > layouts["100"]!.fontSize)
+        #expect(layouts["100"]!.fontSize >= layouts["1000"]!.fontSize)
+        #expect(layouts["1000"]!.fontSize >= StepBadgeLayout.minimumFontSize)
+    }
+
+    private func solidImage(width:Int,height:Int,color:NSColor)->CGImage {
+        let ctx=CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(color.cgColor);ctx.fill(CGRect(x:0,y:0,width:width,height:height))
+        return ctx.makeImage()!
+    }
+
+    private func whiteInkStats(in raster:CaptureRaster,centerX:CGFloat,centerY:CGFloat,radius:CGFloat)->(box:CGRect,maxDistance:CGFloat,topCount:Int,bottomCount:Int)? {
+        let minCol=max(0,Int(floor(centerX-radius)))
+        let maxCol=min(raster.width-1,Int(ceil(centerX+radius)))
+        let minRow=max(0,Int(floor(centerY-radius)))
+        let maxRow=min(raster.height-1,Int(ceil(centerY+radius)))
+        var minX=Int.max,maxX=Int.min,minY=Int.max,maxY=Int.min
+        var maxDistance:CGFloat=0,topCount=0,bottomCount=0
+        for row in minRow...maxRow {
+            for col in minCol...maxCol {
+                let idx=(row*raster.width+col)*4
+                let r=raster.rgba[idx],g=raster.rgba[idx+1],b=raster.rgba[idx+2]
+                // 默认步骤圆点为红色，数字为白色；取高亮度且低色差像素作为数字墨迹
+                if r >= 180 && g >= 165 && b >= 165 {
+                    minX=min(minX,col);maxX=max(maxX,col)
+                    minY=min(minY,row);maxY=max(maxY,row)
+                    let dx=(CGFloat(col)+0.5)-centerX,dy=(CGFloat(row)+0.5)-centerY
+                    maxDistance=max(maxDistance,hypot(dx,dy))
+                    if CGFloat(row)+0.5 < centerY {topCount += 1} else {bottomCount += 1}
+                }
+            }
+        }
+        guard minX <= maxX,minY <= maxY else {return nil}
+        let box=CGRect(x:CGFloat(minX),y:CGFloat(minY),width:CGFloat(maxX-minX+1),height:CGFloat(maxY-minY+1))
+        return (box,maxDistance,topCount,bottomCount)
+    }
+
+    @Test("步骤编号在导出与画布实时绘制中像素居中一致且无翻转偏移") func stepBadgeExportAndCanvasPixelCentering() throws {
+        _ = NSApplication.shared
+        let canvasSize=CGSize(width:480,height:600)
+        let scale:CGFloat=2
+        let bg=solidImage(width:Int(canvasSize.width*scale),height:Int(canvasSize.height*scale),color:NSColor(calibratedWhite:0.18,alpha:1))
+        let canvas=ScreenshotCanvasView(image:bg,frame:CGRect(origin:.zero,size:canvasSize),recording:false)
+        let window=NSWindow(contentRect:canvas.bounds,styleMask:.borderless,backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false;window.contentView=canvas
+        defer {canvas.releaseResources();window.contentView=nil;window.close()}
+
+        let selection=CGRect(x:20,y:100,width:440,height:420)
+        canvas.selection=selection;canvas.tool = .step
+
+        var centers:[Int:CGPoint]=[:]
+        for index in 1...100 {
+            let col=(index-1)%10,row=(index-1)/10
+            let center=CGPoint(x:60+CGFloat(col)*40,y:140+CGFloat(row)*38)
+            centers[index]=center
+            canvas.mouseDown(with:event(.leftMouseDown,center))
+            canvas.mouseUp(with:event(.leftMouseUp,center))
+        }
+        #expect(canvas.history.items.count == 100)
+
+        let checkedSteps=[1,7,8,9,10,15,25,99,100]
+
+        // 1) 2x Retina 导出上下文像素居中校验
+        let exported=try #require(canvas.export(includeShell:false))
+        let exportRaster=try #require(LongCaptureController.raster(exported))
+        for step in checkedSteps {
+            let pt=try #require(centers[step])
+            let cx=(pt.x-selection.minX)*scale
+            let cy=(selection.maxY-pt.y)*scale
+            let stats=try #require(whiteInkStats(in:exportRaster,centerX:cx,centerY:cy,radius:StepBadgeLayout.radius*scale))
+            #expect(abs(stats.box.midX - cx) <= 1.0, "导出步骤 \(step) 水平偏差过大: \(stats.box.midX - cx)px")
+            #expect(abs(stats.box.midY - cy) <= 1.0, "导出步骤 \(step) 垂直偏差过大: \(stats.box.midY - cy)px")
+            #expect(stats.maxDistance <= (StepBadgeLayout.radius - 2.0)*scale, "导出步骤 \(step) 过于贴近圆边")
+            if step == 7 {
+                // 数字 7 上横笔画使上半部像素显著多于下半部，防止上下翻转
+                #expect(stats.topCount > stats.bottomCount)
+            }
+        }
+
+        // 2) 画布实时绘制上下文像素居中校验
+        canvas.layoutSubtreeIfNeeded()
+        let bitmap=try #require(canvas.bitmapImageRepForCachingDisplay(in:canvas.bounds))
+        canvas.cacheDisplay(in:canvas.bounds,to:bitmap)
+        let canvasImage=try #require(bitmap.cgImage)
+        let canvasScale=CGFloat(canvasImage.width)/canvas.bounds.width
+        let canvasRaster=try #require(LongCaptureController.raster(canvasImage))
+        for step in checkedSteps {
+            let pt=try #require(centers[step])
+            let cx=pt.x*canvasScale
+            let cy=(canvas.bounds.height-pt.y)*canvasScale
+            let stats=try #require(whiteInkStats(in:canvasRaster,centerX:cx,centerY:cy,radius:StepBadgeLayout.radius*canvasScale))
+            #expect(abs(stats.box.midX - cx) <= 1.0, "画布步骤 \(step) 水平偏差过大: \(stats.box.midX - cx)px")
+            #expect(abs(stats.box.midY - cy) <= 1.0, "画布步骤 \(step) 垂直偏差过大: \(stats.box.midY - cy)px")
+            #expect(stats.maxDistance <= (StepBadgeLayout.radius - 2.0)*canvasScale, "画布步骤 \(step) 过于贴近圆边")
+            if step == 7 {
+                #expect(stats.topCount > stats.bottomCount)
+            }
+        }
+
+        // 3) 1x 非 Retina 导出像素居中校验
+        let standardBg=solidImage(width:260,height:200,color:NSColor(calibratedWhite:0.18,alpha:1))
+        let standardCanvas=ScreenshotCanvasView(image:standardBg,frame:CGRect(x:0,y:0,width:260,height:200),recording:false)
+        standardCanvas.selection=standardCanvas.bounds;standardCanvas.tool = .step
+        var standardCenters:[Int:CGPoint]=[:]
+        for index in 1...25 {
+            let col=(index-1)%5,row=(index-1)/5
+            let pt=CGPoint(x:34+CGFloat(col)*48,y:28+CGFloat(row)*36)
+            standardCenters[index]=pt
+            standardCanvas.mouseDown(with:event(.leftMouseDown,pt))
+            standardCanvas.mouseUp(with:event(.leftMouseUp,pt))
+        }
+        #expect(standardCanvas.history.items.count == 25)
+        let standardExport=try #require(standardCanvas.export(includeShell:false))
+        let standardRaster=try #require(LongCaptureController.raster(standardExport))
+        for step in [1,9,10,25] {
+            let pt=try #require(standardCenters[step])
+            let cx=pt.x,cy=standardCanvas.bounds.height-pt.y
+            let stats=try #require(whiteInkStats(in:standardRaster,centerX:cx,centerY:cy,radius:StepBadgeLayout.radius))
+            #expect(abs(stats.box.midX - cx) <= 1.0, "1x 导出步骤 \(step) 水平偏差过大: \(stats.box.midX - cx)px")
+            #expect(abs(stats.box.midY - cy) <= 1.0, "1x 导出步骤 \(step) 垂直偏差过大: \(stats.box.midY - cy)px")
+        }
+    }
+
 }
