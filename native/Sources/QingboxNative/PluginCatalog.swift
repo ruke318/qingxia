@@ -61,7 +61,7 @@ struct NativePlugin: Identifiable {
         let pluginID=String(id.split(separator:":",maxSplits:1).first ?? "")
         if let image=icons[pluginID]{return image}
         let custom=plugins.first(where:{$0.id==pluginID}).flatMap{plugin in plugin.manifest?.icon.flatMap{PluginIcon.load(root:plugin.directory,path:$0)}}
-        let image=custom ?? PluginIcon.builtin(pluginID) ?? PluginIcon.fallback
+        let image=PluginIcon.builtin(pluginID) ?? custom ?? PluginIcon.fallback
         icons[pluginID]=image
         return image
     }

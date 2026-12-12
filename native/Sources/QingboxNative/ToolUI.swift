@@ -16,6 +16,8 @@ import AppKit
     static func line() -> NSView {
         let v = panel(border)
         v.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        v.setContentHuggingPriority(.required, for: .vertical)
+        v.setContentCompressionResistancePriority(.required, for: .vertical)
         return v
     }
 
@@ -50,6 +52,8 @@ import AppKit
         let row = Theme.stack(items, vertical: false, spacing: 8)
         fill(row, in: v, insets: NSEdgeInsets(top: 0, left: padding, bottom: 0, right: padding))
         v.heightAnchor.constraint(equalToConstant: height).isActive = true
+        v.setContentHuggingPriority(.required, for: .vertical)
+        v.setContentCompressionResistancePriority(.required, for: .vertical)
         return v
     }
 
@@ -66,6 +70,77 @@ import AppKit
         return v
     }
 
+    @MainActor final class EditorStyle: NSObject {
+        let size: CGFloat
+        let font: NSFont
+        let paragraphStyle: NSParagraphStyle
+
+        init(size: CGFloat) {
+            self.size = size
+            self.font = .monospacedSystemFont(ofSize: size, weight: .regular)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = size * 0.55
+            self.paragraphStyle = (paragraph.copy() as? NSParagraphStyle) ?? paragraph
+            super.init()
+        }
+
+        var baseAttributes: [NSAttributedString.Key: Any] {
+            [.font: font, .paragraphStyle: paragraphStyle, .foregroundColor: Theme.ink]
+        }
+    }
+
+    private static var editorStyleKey: UInt8 = 0
+
+    static func editorStyle(for text: NSTextView) -> EditorStyle {
+        if let existing = objc_getAssociatedObject(text, &editorStyleKey) as? EditorStyle {
+            return existing
+        }
+        let fallback = EditorStyle(size: text.font?.pointSize ?? 14)
+        objc_setAssociatedObject(text, &editorStyleKey, fallback, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return fallback
+    }
+
+    static func editorAttributes(for text: NSTextView) -> [NSAttributedString.Key: Any] {
+        editorStyle(for: text).baseAttributes
+    }
+
+    static func syncEditorTypingAttributes(_ text: NSTextView) {
+        let style = editorStyle(for: text)
+        if text.defaultParagraphStyle != style.paragraphStyle {
+            text.defaultParagraphStyle = style.paragraphStyle
+        }
+        if text.hasMarkedText() {
+            var attrs = text.typingAttributes
+            attrs[.font] = style.font
+            attrs[.paragraphStyle] = style.paragraphStyle
+            if attrs[.foregroundColor] == nil {
+                attrs[.foregroundColor] = Theme.ink
+            }
+            text.typingAttributes = attrs
+        } else {
+            text.typingAttributes = style.baseAttributes
+        }
+    }
+
+    static func applyEditorStyle(to text: NSTextView, resetForegroundColor: Bool = true) {
+        let style = editorStyle(for: text)
+        if let storage = text.textStorage, storage.length > 0 {
+            let range = NSRange(location: 0, length: storage.length)
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: style.font,
+                .paragraphStyle: style.paragraphStyle
+            ]
+            if resetForegroundColor {
+                attrs[.foregroundColor] = Theme.ink
+            }
+            storage.beginEditing()
+            storage.addAttributes(attrs, range: range)
+            storage.endEditing()
+        }
+        syncEditorTypingAttributes(text)
+        (text.enclosingScrollView?.verticalRulerView as? EditorGutterView)?.needsDisplay = true
+    }
+
     static func editor(_ text: NSTextView, size: CGFloat = 14, inset: CGFloat = 19, gutter: Bool = false) -> NSScrollView {
         let scroll = ToolEditorScrollView()
         scroll.drawsBackground = false
@@ -73,13 +148,19 @@ import AppKit
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.scrollerStyle = .overlay
+        scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
+        scroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         scroll.documentView = text
+        let style = EditorStyle(size: size)
+        objc_setAssociatedObject(text, &editorStyleKey, style, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         text.isRichText = false
+        text.importsGraphics = false
+        text.usesFontPanel = false
         text.allowsUndo = true
         text.drawsBackground = false
         text.textColor = Theme.ink
         text.insertionPointColor = Theme.accent
-        text.font = .monospacedSystemFont(ofSize: size, weight: .regular)
+        text.font = style.font
         text.isAutomaticQuoteSubstitutionEnabled = false
         text.isAutomaticDashSubstitutionEnabled = false
         text.isAutomaticSpellingCorrectionEnabled = false
@@ -90,10 +171,8 @@ import AppKit
         text.textContainerInset = NSSize(width: 20, height: inset)
         text.minSize = .zero
         text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = size * 0.55
-        text.defaultParagraphStyle = paragraph
-        text.typingAttributes = [.font: text.font!, .foregroundColor: Theme.ink, .paragraphStyle: paragraph]
+        text.defaultParagraphStyle = style.paragraphStyle
+        text.typingAttributes = style.baseAttributes
         text.selectedTextAttributes = [.backgroundColor: Theme.accentPalette.selection]
         text.usesFindBar = true
         text.isIncrementalSearchingEnabled = true
@@ -107,32 +186,65 @@ import AppKit
     }
 
     static func syntax(_ text: NSTextView, kind: String) {
-        guard let storage = text.textStorage else { return }
+        let style = editorStyle(for: text)
+        guard let storage = text.textStorage else {
+            syncEditorTypingAttributes(text)
+            return
+        }
         let range = NSRange(location: 0, length: storage.length)
-        storage.beginEditing()
-        storage.addAttribute(.foregroundColor, value: Theme.ink, range: range)
-        let accentText = Theme.accentPalette.accentText
-        let rules: [(String, NSColor)] = kind == "JSON"
-            ? [("\\b(?:true|false|null|[0-9]+(?:\\.[0-9]+)?)\\b", NSColor(srgbRed: 0.09, green: 0.36, blue: 0.69, alpha: 1))]
-            : kind == "Hosts"
-                ? [("(?m)#.*$", Theme.secondary), ("(?m)^\\s*[0-9a-fA-F:.]+", NSColor(srgbRed: 0.09, green: 0.36, blue: 0.69, alpha: 1))]
-                : [("</?[^>]+>", NSColor(srgbRed: 0.48, green: 0.29, blue: 0.53, alpha: 1)), ("\"[^\"]*\"", accentText)]
-        for (pattern, color) in rules {
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                for match in regex.matches(in: text.string, range: range) {
+        if range.length > 0 {
+            storage.beginEditing()
+            storage.addAttributes(style.baseAttributes, range: range)
+            let accentText = Theme.accentPalette.accentText
+            let rules: [(String, NSColor)] = kind == "JSON"
+                ? [("\\b(?:true|false|null|[0-9]+(?:\\.[0-9]+)?)\\b", NSColor(srgbRed: 0.09, green: 0.36, blue: 0.69, alpha: 1))]
+                : kind == "Hosts"
+                    ? [("(?m)#.*$", Theme.secondary), ("(?m)^\\s*[0-9a-fA-F:.]+", NSColor(srgbRed: 0.09, green: 0.36, blue: 0.69, alpha: 1))]
+                    : [("</?[^>]+>", NSColor(srgbRed: 0.48, green: 0.29, blue: 0.53, alpha: 1)), ("\"[^\"]*\"", accentText)]
+            for (pattern, color) in rules {
+                if let regex = try? NSRegularExpression(pattern: pattern) {
+                    for match in regex.matches(in: text.string, range: range) {
+                        storage.addAttribute(.foregroundColor, value: color, range: match.range)
+                    }
+                }
+            }
+            if kind == "JSON", let strings = try? NSRegularExpression(pattern: #""(?:[^"\\]|\\.)*""#) {
+                let source = text.string as NSString
+                for match in strings.matches(in: text.string, range: range) {
+                    let tail = source.substring(from: NSMaxRange(match.range)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let color = tail.hasPrefix(":") ? NSColor(srgbRed: 0.48, green: 0.29, blue: 0.53, alpha: 1) : accentText
                     storage.addAttribute(.foregroundColor, value: color, range: match.range)
                 }
             }
+            storage.endEditing()
         }
-        if kind == "JSON", let strings = try? NSRegularExpression(pattern: #""(?:[^"\\]|\\.)*""#) {
-            let source = text.string as NSString
-            for match in strings.matches(in: text.string, range: range) {
-                let tail = source.substring(from: NSMaxRange(match.range)).trimmingCharacters(in: .whitespacesAndNewlines)
-                let color = tail.hasPrefix(":") ? NSColor(srgbRed: 0.48, green: 0.29, blue: 0.53, alpha: 1) : accentText
-                storage.addAttribute(.foregroundColor, value: color, range: match.range)
-            }
-        }
-        storage.endEditing()
+        syncEditorTypingAttributes(text)
+        (text.enclosingScrollView?.verticalRulerView as? EditorGutterView)?.needsDisplay = true
+    }
+}
+
+@MainActor class ToolEditorTextView: NSTextView {
+    override func paste(_ sender: Any?) {
+        ToolUI.syncEditorTypingAttributes(self)
+        super.pasteAsPlainText(sender)
+        ToolUI.syncEditorTypingAttributes(self)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        ToolUI.syncEditorTypingAttributes(self)
+        super.pasteAsPlainText(sender)
+        ToolUI.syncEditorTypingAttributes(self)
+    }
+
+    override func didChangeText() {
+        ToolUI.applyEditorStyle(to: self, resetForegroundColor: false)
+        super.didChangeText()
+        ToolUI.syncEditorTypingAttributes(self)
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        ToolUI.syncEditorTypingAttributes(self)
     }
 }
 
@@ -171,8 +283,16 @@ import AppKit
             textView.minSize = NSSize(width: 0, height: minHeight)
         }
         let targetWidth = visible.width > 0 ? visible.width : textView.frame.width
-        let targetHeight = max(textView.frame.height, minHeight)
-        if abs(textView.frame.width - targetWidth) > 0.5 || textView.frame.height < minHeight - 0.5 {
+        var contentHeight: CGFloat = 0
+        if let layout = textView.layoutManager, let container = textView.textContainer {
+            if targetWidth > 0 && abs(container.containerSize.width - max(0, targetWidth - textView.textContainerInset.width * 2)) > 0.5 {
+                container.containerSize = NSSize(width: max(0, targetWidth - textView.textContainerInset.width * 2), height: CGFloat.greatestFiniteMagnitude)
+            }
+            layout.ensureLayout(for: container)
+            contentHeight = ceil(layout.usedRect(for: container).height + textView.textContainerInset.height * 2)
+        }
+        let targetHeight = max(contentHeight, minHeight)
+        if abs(textView.frame.width - targetWidth) > 0.5 || abs(textView.frame.height - targetHeight) > 0.5 {
             textView.setFrameSize(NSSize(width: targetWidth, height: targetHeight))
         }
     }
@@ -336,6 +456,7 @@ import AppKit
 @MainActor final class ToolRowView: QBHoverRowView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        showsAccentIndicator = false
         rowHorizontalInset = 3
         rowVerticalInset = 2
     }
@@ -349,7 +470,9 @@ import AppKit
         super.init(scrollView: scrollView, orientation: .verticalRuler)
         clientView = textView
         ruleThickness = 52
+        textView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: NSText.didChangeNotification, object: textView)
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: NSView.frameDidChangeNotification, object: textView)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         scrollView.contentView.postsBoundsChangedNotifications = true
     }
@@ -358,6 +481,7 @@ import AppKit
     override func draw(_ dirtyRect: NSRect) { drawHashMarksAndLabels(in: dirtyRect) }
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let text = textView, let layout = text.layoutManager, let container = text.textContainer else { return }
+        layout.ensureLayout(for: container)
         let string = text.string as NSString
         var start = 0
         var line = 1
@@ -367,7 +491,9 @@ import AppKit
                 let glyph = layout.glyphIndexForCharacter(at: start)
                 y = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + text.textContainerInset.height - (scrollView?.contentView.bounds.minY ?? 0)
             } else {
-                y = layout.usedRect(for: container).maxY + text.textContainerInset.height - (scrollView?.contentView.bounds.minY ?? 0)
+                let extra = layout.extraLineFragmentRect
+                let baseY = extra.height > 0 ? extra.minY : layout.usedRect(for: container).maxY
+                y = baseY + text.textContainerInset.height - (scrollView?.contentView.bounds.minY ?? 0)
             }
             if y > rect.maxY { break }
             if y + 20 >= rect.minY {

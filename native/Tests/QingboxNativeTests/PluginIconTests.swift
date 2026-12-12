@@ -13,17 +13,16 @@ import QingboxCore
         NSGraphicsContext.restoreGraphicsState()
         return result
     }
-    @Test("插件管理显示旧版格式化编辑器的真实彩色图标") func 内置插件管理图标() throws {
+    @Test("插件管理显示格式化编辑器的紫罗兰柔底彩色圆角图标") func 内置插件管理图标() throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer{try? FileManager.default.removeItem(at:root)}
         let manager=ShortcutManager(database:try Database(url:root.appendingPathComponent("test.sqlite3")))
         let controller=SettingsController(manager:manager,shortcuts:[],plugins:[PluginSettingsRow(id:"json-tools",name:"格式化编辑器",version:"1.0",builtin:true,enabled:true)],selectedTab:1)
         let image=try #require(descendants(controller.view).compactMap{$0 as? NSImageView}.first?.image)
-        let color=try #require(bitmap(image).colorAt(x:7,y:32)?.usingColorSpace(.deviceRGB))
-        #expect(abs(color.redComponent-53.0/255)<0.02)
-        #expect(abs(color.greenComponent-72.0/255)<0.02)
-        #expect(abs(color.blueComponent-81.0/255)<0.02)
-        #expect(color.alphaComponent>0.98)
+        let color=try #require(bitmap(image).colorAt(x:8,y:32)?.usingColorSpace(.sRGB))
+        #expect(color.alphaComponent > 0.10)
+        #expect(color.blueComponent > color.greenComponent)
+        #expect(image.tiffRepresentation != PluginIcon.fallback.tiffRepresentation)
     }
     @Test("命令沿用插件清单中的 SVG 和 PNG 图标", arguments:["svg","png"]) func 清单图标(format:String) throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -69,19 +68,31 @@ import QingboxCore
         let color=try #require(bitmap(image).colorAt(x:32,y:32))
         #expect(color.alphaComponent<0.1)
     }
-    @Test("三款原生工具使用各自旧图标，功能命令保留旧拼图回退") func 旧版内置图标() throws {
+    @Test("全部内置命令与插件均使用专属低饱和彩色柔底圆角图标，彻底消灭灰拼图") func 全套彩色柔底图标() throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer{try? FileManager.default.removeItem(at:root)}
         let database=try Database(url:root.appendingPathComponent("test.sqlite3"))
         let catalog=PluginCatalog(database:database,localDirectory:root.appendingPathComponent("空"),bundledDirectory:root.appendingPathComponent("空"))
         try catalog.reload()
-        for (id,r,g,b) in [("json-tools",53.0,72.0,81.0),("hosts-switch",55.0,100.0,93.0),("clipboard-history",53.0,111.0,123.0)]{
-            let color=try #require(bitmap(catalog.icon(for:id)).colorAt(x:7,y:32)?.usingColorSpace(.deviceRGB))
-            #expect(abs(color.redComponent-r/255)<0.02 && abs(color.greenComponent-g/255)<0.02 && abs(color.blueComponent-b/255)<0.02)
+        let fallbackData = PluginIcon.fallback.tiffRepresentation
+        let expectedIDs = [
+            "screenshot", "recording", "long-capture",
+            "clipboard-history", "hosts-switch", "json-tools",
+            "crypto-tools", "qr-tools", "timestamp-tools", "settings"
+        ]
+        for id in expectedIDs {
+            let icon = catalog.icon(for: id)
+            #expect(icon.size == NSSize(width: 28, height: 28))
+            #expect(icon.tiffRepresentation != fallbackData)
+            let rep = try bitmap(icon)
+            // 圆角背景非透明
+            let bgSample = try #require(rep.colorAt(x: 10, y: 10))
+            #expect(bgSample.alphaComponent > 0.10)
+            // 同时验证 22×22 插件头小图标规格
+            let compact = try #require(PluginIcon.builtin(id, size: 22, cornerRadius: 5.5))
+            #expect(compact.size == NSSize(width: 22, height: 22))
         }
-        #expect(catalog.icon(for:"screenshot").tiffRepresentation == catalog.icon(for:"recording").tiffRepresentation)
-        let fallback=try bitmap(catalog.icon(for:"screenshot"))
-        #expect((fallback.colorAt(x:10,y:30)?.alphaComponent ?? 0)>0.2)
-        #expect((fallback.colorAt(x:32,y:32)?.alphaComponent ?? 1)<0.1)
+        #expect(catalog.icon(for: "screenshot").tiffRepresentation != catalog.icon(for: "recording").tiffRepresentation)
+        #expect(catalog.icon(for: "json-tools:open") === catalog.icon(for: "json-tools"))
     }
 }

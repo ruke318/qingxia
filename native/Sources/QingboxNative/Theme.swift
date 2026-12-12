@@ -6,7 +6,7 @@ import AppKit
     enum Radius {
         static let window: CGFloat = 16
         static let card: CGFloat = 10
-        static let row: CGFloat = 8
+        static let row: CGFloat = 9
         static let input: CGFloat = 8
         static let button: CGFloat = 7
         static let keycap: CGFloat = 5
@@ -246,15 +246,17 @@ import AppKit
     static let surfaceL2 = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.62)
     static let surfaceL2Hover = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.82)
     static let surfaceL2Focus = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92)
-    static let hover = NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.05)
-    static let rowSelected = NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.075)
+    static let hover = NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.045)
+    static var rowSelected: NSColor { accentPalette.accent.withAlphaComponent(0.11) }
+    static let shortcutPillFill = NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.06)
     static let pressed = NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.095)
 
-    static let border = NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.065)
+    static let border = NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.08)
     static let borderControl = NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.095)
     static let borderStrong = NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.15)
-    static let windowBorder = NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.12)
-    static let windowInnerHighlight = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.55)
+    static let windowBorder = NSColor(srgbRed: 15 / 255, green: 23 / 255, blue: 42 / 255, alpha: 0.11)
+    static let windowInnerHighlight = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.72)
+    static let glassFrostTint = NSColor(srgbRed: 252 / 255, green: 253 / 255, blue: 255 / 255, alpha: 0.58)
     static let controlShadow = NSColor(srgbRed: 24 / 255, green: 32 / 255, blue: 44 / 255, alpha: 0.06)
 
     static let ink = NSColor(srgbRed: 29 / 255, green: 35 / 255, blue: 43 / 255, alpha: 1)
@@ -277,13 +279,21 @@ import AppKit
         container.layer?.cornerRadius = Radius.window
         container.layer?.masksToBounds = true
         if #available(macOS 26.0, *) {
-            // 高光外扩到裁切区域之外，保留清透玻璃主体与细腻白雾遮罩。
+            // 使用 .clear 透亮玻璃配合可控冷白雾层，避免 .regular + 高白 tint 变成不透光纯白纸板，
+            // 同时给无边框窗口提供均匀圆角 Alpha 以稳定呈现原生悬浮阴影。
             let glass = NSGlassEffectView(frame: content.bounds.insetBy(dx: -4, dy: -4))
-            glass.style = .regular
+            glass.style = .clear
             glass.cornerRadius = Radius.window + 4
-            glass.tintColor = NSColor(white: 1, alpha: 0.24)
+            glass.tintColor = NSColor(srgbRed: 252 / 255, green: 253 / 255, blue: 255 / 255, alpha: 0.10)
             glass.autoresizingMask = [.width, .height]
             container.addSubview(glass)
+
+            let frost = NSView(frame: content.bounds)
+            frost.identifier = NSUserInterfaceItemIdentifier("qb.glassFrost")
+            frost.autoresizingMask = [.width, .height]
+            frost.wantsLayer = true
+            frost.layer?.backgroundColor = glassFrostTint.cgColor
+            container.addSubview(frost)
         } else {
             let material = NSVisualEffectView(frame: content.bounds)
             material.material = .popover
@@ -292,9 +302,10 @@ import AppKit
             material.autoresizingMask = [.width, .height]
             container.addSubview(material)
             let tint = NSView(frame: content.bounds)
+            tint.identifier = NSUserInterfaceItemIdentifier("qb.glassFrost")
             tint.autoresizingMask = [.width, .height]
             tint.wantsLayer = true
-            tint.layer?.backgroundColor = NSColor(white: 1, alpha: 0.28).cgColor
+            tint.layer?.backgroundColor = NSColor(srgbRed: 252 / 255, green: 253 / 255, blue: 255 / 255, alpha: 0.42).cgColor
             container.addSubview(tint)
         }
         container.addSubview(content)
@@ -304,7 +315,7 @@ import AppKit
         highlight.autoresizingMask = [.width, .height]
         container.addSubview(highlight)
 
-        container.layer?.borderWidth = 0.5
+        container.layer?.borderWidth = 1
         container.layer?.borderColor = windowBorder.cgColor
         return (container, content)
     }

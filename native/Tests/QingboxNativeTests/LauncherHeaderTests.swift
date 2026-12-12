@@ -128,4 +128,60 @@ import Testing
         #expect(tool.view.superview != nil)
         #expect(editor.hasMarkedText())
     }
+
+    @Test("主搜索态、插件态及从插件态打字切回主搜索态后，搜索框文字与编辑光标均与放大镜垂直居中")
+    func searchFieldVerticalCenteringAcrossTransitions() throws {
+        _ = NSApplication.shared
+        let launcher = LauncherController()
+        launcher.panel.alphaValue = 0
+        defer { launcher.hide(); launcher.panel.close() }
+        launcher.commands = [.init(id: "json-tools:open", title: "格式化编辑器", subtitle: "格式化编辑器", kind: .command)]
+        launcher.showLauncher()
+
+        let root = try #require(launcher.panel.contentView)
+        let header = try #require(descendants(root).compactMap { $0 as? LauncherHeader }.first)
+        let field = try #require(descendants(root).compactMap { $0 as? LauncherTextField }.first)
+        let searchIcon = try #require(header.subviews.compactMap { $0 as? NSImageView }.first { !$0.isHidden })
+
+        func editorMidYInHeader() throws -> CGFloat {
+            let editor = try #require(field.currentEditor() as? NSTextView)
+            let container: NSView = (editor.superview as? NSClipView) ?? editor
+            let rectInHeader = container.convert(container.bounds, to: header)
+            return rectInHeader.midY
+        }
+
+        // 1. 主搜索态（64pt 顶栏）聚焦并输入英文
+        root.layoutSubtreeIfNeeded()
+        #expect(abs(try editorMidYInHeader() - searchIcon.frame.midY) <= 2.0)
+        field.stringValue = "wechat"
+        launcher.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        root.layoutSubtreeIfNeeded()
+        #expect(abs(try editorMidYInHeader() - searchIcon.frame.midY) <= 2.0)
+
+        // 2. 切入插件态（48pt 顶栏）并聚焦搜索位
+        let tool = NSViewController()
+        tool.view = NSView()
+        launcher.show(tool, pluginCommandID: "json-tools:open")
+        try #require(launcher.panel.makeFirstResponder(field))
+        root.layoutSubtreeIfNeeded()
+        let pluginIcon = try #require(descendants(header).compactMap { $0 as? NSImageView }.first {
+            !$0.isHiddenOrHasHiddenAncestor && $0.frame.width == 14 && $0.frame.height == 14
+        })
+        let pluginIconMidY = pluginIcon.convert(pluginIcon.bounds, to: header).midY
+        #expect(abs(try editorMidYInHeader() - pluginIconMidY) <= 2.0)
+
+        // 3. 在插件态聚焦状态下直接打字切回主搜索态（此前这里会导致 field editor 滞留在 y≈6 顶边）
+        field.stringValue = "wechat"
+        launcher.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        root.layoutSubtreeIfNeeded()
+        #expect(header.frame.height == LauncherController.searchHeaderHeight)
+        #expect(field.font?.pointSize == 18)
+        let afterTransitionMidY = try editorMidYInHeader()
+        #expect(abs(afterTransitionMidY - searchIcon.frame.midY) <= 2.0)
+        // 验证中文输入后依然垂直居中
+        field.stringValue = "微信"
+        launcher.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        root.layoutSubtreeIfNeeded()
+        #expect(abs(try editorMidYInHeader() - searchIcon.frame.midY) <= 2.0)
+    }
 }

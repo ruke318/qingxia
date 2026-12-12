@@ -38,17 +38,17 @@ import QingboxCore
 
     override var intrinsicContentSize: NSSize {
         let textWidth = ceil(titleLabel.fittingSize.width)
-        return NSSize(width: min(220, max(56, 18 + 7 + textWidth + 2)), height: 28)
+        return NSSize(width: min(220, max(60, 22 + 7 + textWidth + 2)), height: 28)
     }
 
     override func layout() {
         super.layout()
-        iconView.frame = NSRect(x: 0, y: round((bounds.height - 18) / 2), width: 18, height: 18)
+        iconView.frame = NSRect(x: 0, y: round((bounds.height - 22) / 2), width: 22, height: 22)
         let textHeight: CGFloat = 18
         titleLabel.frame = NSRect(
-            x: 25,
+            x: 29,
             y: round((bounds.height - textHeight) / 2),
-            width: max(20, bounds.width - 27),
+            width: max(20, bounds.width - 31),
             height: textHeight
         )
     }
@@ -395,6 +395,7 @@ import QingboxCore
 
     private func refreshAccentStyling() {
         search.refreshAccentStyling()
+        search.syncFieldEditorFrame()
         let selectedRow = table.selectedRow
         if !rows.isEmpty {
             table.reloadData()
@@ -446,14 +447,16 @@ import QingboxCore
         }
 
         let icon: NSImage
-        if let commandID, let img = commandIcons[commandID] {
+        if let commandID, let builtin = PluginIcon.builtin(commandID, size: 22, cornerRadius: 5.5) {
+            icon = builtin
+        } else if let commandID, let img = commandIcons[commandID] {
             icon = img
         } else if controller is ClipboardViewController {
-            icon = PluginIcon.builtin("clipboard-history") ?? PluginIcon.fallback
+            icon = PluginIcon.builtin("clipboard-history", size: 22, cornerRadius: 5.5) ?? PluginIcon.fallback
         } else if controller is HostsViewController {
-            icon = PluginIcon.builtin("hosts-switch") ?? PluginIcon.fallback
+            icon = PluginIcon.builtin("hosts-switch", size: 22, cornerRadius: 5.5) ?? PluginIcon.fallback
         } else if controller is FormatterViewController {
-            icon = PluginIcon.builtin("json-tools") ?? PluginIcon.fallback
+            icon = PluginIcon.builtin("json-tools", size: 22, cornerRadius: 5.5) ?? PluginIcon.fallback
         } else {
             icon = PluginIcon.fallback
         }
@@ -482,6 +485,7 @@ import QingboxCore
         NSApp.unhideWithoutActivation()
         panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
+        panel.invalidateShadow()
         restoreSearchFocus(selectAll: true, reason: "唤起")
         scheduleFocusRecovery()
         query()
@@ -532,6 +536,7 @@ import QingboxCore
         presentedAt = ProcessInfo.processInfo.systemUptime
         panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
+        panel.invalidateShadow()
         if let formatter = controller as? FormatterViewController {
             panel.makeFirstResponder(formatter.preferredFirstResponder)
         } else if let hosts = controller as? HostsViewController {
@@ -578,6 +583,7 @@ import QingboxCore
         if !editing { accepted = panel.makeFirstResponder(search) }
         if selectAll && accepted { search.selectText(nil) }
         search.refreshAccentStyling()
+        search.syncFieldEditorFrame()
         let responder = panel.firstResponder.map { String(describing: type(of: $0)) } ?? "无"
         onDiagnostic?("搜索焦点\(reason)：窗口键盘 \(panel.isKeyWindow)，文本编辑器 \(search.currentEditor() != nil)，响应者 \(responder)，恢复成功 \(accepted)")
     }
@@ -639,6 +645,7 @@ import QingboxCore
         }
         updateFullscreenButtonAppearance()
         layout()
+        panel.invalidateShadow()
     }
 
     func resize(height: CGFloat) {
@@ -651,6 +658,7 @@ import QingboxCore
         }
         panel.setFrame(frame, display: true)
         layout()
+        panel.invalidateShadow()
     }
 
     func layout() {
@@ -707,6 +715,7 @@ import QingboxCore
             let slotWidth = max(100, slotMaxX - slotMinX)
             pluginSearchSlot.frame = NSRect(x: slotMinX, y: controlY, width: slotWidth, height: controlH)
             search.frame = NSRect(x: slotMinX + 25, y: controlY, width: max(60, slotWidth - 28), height: controlH)
+            search.syncFieldEditorFrame()
 
             contentDivider.isHidden = false
             contentDivider.frame = NSRect(x: 0, y: size.height - headerH - 1, width: size.width, height: 1)
@@ -737,6 +746,7 @@ import QingboxCore
         searchIcon.frame = NSRect(x: 18, y: round((headerH - 22) / 2), width: 22, height: 22)
         settingsButton.frame = NSRect(x: size.width - 48, y: round((headerH - 32) / 2), width: 32, height: 32)
         search.frame = NSRect(x: 50, y: 0, width: max(120, size.width - 108), height: headerH)
+        search.syncFieldEditorFrame()
 
         let hasResults = !rows.isEmpty
         let hasNotice = activeNoticeMessage?.isEmpty == false
@@ -803,6 +813,7 @@ import QingboxCore
     func controlTextDidBeginEditing(_ obj: Notification) {
         if content != nil { pluginSearchSlot.setFocused(true) }
         search.refreshAccentStyling()
+        search.syncFieldEditorFrame()
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
@@ -823,6 +834,7 @@ import QingboxCore
             panel.initialFirstResponder = search
             layout()
             restoreSearchFocus(selectAll: false, reason: "插件页开始搜索")
+            search.syncFieldEditorFrame()
         }
         query()
     }
@@ -979,7 +991,8 @@ import QingboxCore
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         guard rows.indices.contains(row), case .entry = rows[row] else { return NSTableRowView() }
         let rowView = QBHoverRowView()
-        rowView.showsAccentIndicator = false
+        rowView.showsAccentIndicator = true
+        rowView.rowCornerRadius = Theme.Radius.row
         rowView.rowHorizontalInset = 6
         rowView.rowVerticalInset = 2
         return rowView
@@ -1005,12 +1018,12 @@ import QingboxCore
         case .entry(let item):
             let cell = NSTableCellView()
 
-            // 图标统一 26×26 干净对齐，不包裹冗余白底边框盒
+            // 28×28 低饱和彩色柔底圆角图标 / 应用与文件图标
             let image = NSImageView()
             image.imageScaling = .scaleProportionallyUpOrDown
             image.translatesAutoresizingMaskIntoConstraints = false
             if item.kind == .command {
-                image.image = commandIcons[item.id] ?? PluginIcon.fallback
+                image.image = commandIcons[item.id] ?? PluginIcon.builtin(item.id) ?? PluginIcon.fallback
             } else if let cached = icons.object(forKey: item.id as NSString) {
                 image.image = cached
             } else {
@@ -1020,7 +1033,7 @@ import QingboxCore
             }
             cell.addSubview(image)
 
-            // 右侧仅保留极低调的无边框快捷键提示（已由分组头区分类型，去掉重复类别胶囊）
+            // 右侧柔和无边框浅灰小胶囊快捷键提示
             let shortcutText: String?
             if item.kind == .command, let shortcutDisplay = commandShortcuts[item.id], !shortcutDisplay.isEmpty {
                 shortcutText = shortcutDisplay.replacingOccurrences(of: " ", with: "")
@@ -1030,14 +1043,10 @@ import QingboxCore
                 shortcutText = nil
             }
 
-            let shortcutLabel = NSTextField(labelWithString: shortcutText ?? "")
-            shortcutLabel.font = Theme.Font.captionNumeric
-            shortcutLabel.textColor = Theme.tertiary
-            shortcutLabel.isHidden = shortcutText == nil
-            shortcutLabel.translatesAutoresizingMaskIntoConstraints = false
-            shortcutLabel.setContentHuggingPriority(.required, for: .horizontal)
-            shortcutLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-            cell.addSubview(shortcutLabel)
+            let shortcutPill = QBShortcutPill(shortcutText ?? "")
+            shortcutPill.isHidden = shortcutText == nil
+            shortcutPill.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(shortcutPill)
 
             let title = NSTextField(labelWithString: "")
             title.attributedStringValue = Self.highlightedTitle(item.title, query: currentQuery)
@@ -1055,17 +1064,17 @@ import QingboxCore
             cell.addSubview(title)
             cell.addSubview(subtitle)
 
-            let trailingAnchorTarget = shortcutText == nil ? cell.trailingAnchor : shortcutLabel.leadingAnchor
+            let trailingAnchorTarget = shortcutText == nil ? cell.trailingAnchor : shortcutPill.leadingAnchor
             let trailingOffset: CGFloat = shortcutText == nil ? -16 : -12
 
             NSLayoutConstraint.activate([
                 image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 16),
                 image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                image.widthAnchor.constraint(equalToConstant: 26),
-                image.heightAnchor.constraint(equalToConstant: 26),
+                image.widthAnchor.constraint(equalToConstant: 28),
+                image.heightAnchor.constraint(equalToConstant: 28),
 
-                shortcutLabel.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -20),
-                shortcutLabel.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                shortcutPill.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
+                shortcutPill.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
 
                 title.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 12),
                 title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchorTarget, constant: trailingOffset),

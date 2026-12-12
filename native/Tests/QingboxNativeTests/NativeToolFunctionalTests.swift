@@ -174,4 +174,141 @@ import QingboxCore
         finishUndoTurn()
         #expect(editor.string == "foo:bar, baz")
     }
+
+    private func assertMonospaceStyle(_ editor: NSTextView, expectedSize: CGFloat) throws {
+        let expectedFont = NSFont.monospacedSystemFont(ofSize: expectedSize, weight: .regular)
+        let expectedSpacing = expectedSize * 0.55
+        let typingFont = try #require(editor.typingAttributes[.font] as? NSFont)
+        #expect(typingFont.fontName == expectedFont.fontName)
+        #expect(abs(typingFont.pointSize - expectedSize) < 0.01)
+        let typingParagraph = try #require(editor.typingAttributes[.paragraphStyle] as? NSParagraphStyle)
+        #expect(abs(typingParagraph.lineSpacing - expectedSpacing) < 0.01)
+
+        guard let storage = editor.textStorage, storage.length > 0 else { return }
+        let fullText = storage.string as NSString
+        var index = 0
+        while index < storage.length {
+            var effective = NSRange()
+            let attrs = storage.attributes(at: index, effectiveRange: &effective)
+            let font = try #require(attrs[.font] as? NSFont)
+            let runText = fullText.substring(with: effective)
+            if runText.unicodeScalars.allSatisfy(\.isASCII) {
+                #expect(font.fontName == expectedFont.fontName)
+            } else {
+                // CJK 字符由 AppKit 自动回退到系统中文等大字体，绝不可退化为 Helvetica 12pt
+                #expect(!font.fontName.lowercased().contains("helvetica"))
+            }
+            #expect(abs(font.pointSize - expectedSize) < 0.01)
+            let paragraph = try #require(attrs[.paragraphStyle] as? NSParagraphStyle)
+            #expect(abs(paragraph.lineSpacing - expectedSpacing) < 0.01)
+            index = NSMaxRange(effective)
+        }
+    }
+
+    @Test("JSON 编辑器在空文档粘贴、全选粘贴、光标中间粘贴与撤销重做后字体与行距全程不退化")
+    func 格式化字体行距稳定性() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let database = try Database(url: root.appendingPathComponent("test.sqlite3"))
+        let controller = FormatterViewController(database: database)
+        let launcher = LauncherController()
+        launcher.panel.alphaValue = 0
+        defer { launcher.hide(); launcher.panel.close() }
+        launcher.show(controller, pluginCommandID: "json-tools:open")
+
+        let editor = try #require(descendants(controller.view).compactMap { $0 as? FormatterTextView }.first)
+        try assertMonospaceStyle(editor, expectedSize: 14)
+
+        let pasteboard = NSPasteboard.general
+        let savedBoard = pasteboard.string(forType: .string)
+        defer {
+            pasteboard.clearContents()
+            if let savedBoard { pasteboard.setString(savedBoard, forType: .string) }
+        }
+        func finishUndoTurn() { RunLoop.main.run(until: Date()) }
+
+        // 1. 空文档粘贴 JSON
+        pasteboard.clearContents()
+        pasteboard.setString(#"{"event_code":"SCALE_HIGH_RISK_NOTIFY","enabled":true}"#, forType: .string)
+        editor.paste(nil)
+        finishUndoTurn()
+        try assertMonospaceStyle(editor, expectedSize: 14)
+
+        // 2. 光标中间粘贴
+        let pos = (editor.string as NSString).range(of: "NOTIFY").location + 6
+        editor.setSelectedRange(NSRange(location: pos, length: 0))
+        pasteboard.clearContents()
+        pasteboard.setString("_V2", forType: .string)
+        editor.paste(nil)
+        finishUndoTurn()
+        try assertMonospaceStyle(editor, expectedSize: 14)
+
+        // 3. 全选粘贴新 JSON
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        pasteboard.clearContents()
+        pasteboard.setString(#"{"name":"高风险量表告警通知","count":42}"#, forType: .string)
+        editor.paste(nil)
+        finishUndoTurn()
+        try assertMonospaceStyle(editor, expectedSize: 14)
+
+        // 4. ⌘Z 撤销 & ⇧⌘Z 重做
+        let undoEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: launcher.panel.windowNumber, context: nil,
+            characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6
+        ))
+        let redoEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+            windowNumber: launcher.panel.windowNumber, context: nil,
+            characters: "Z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6
+        ))
+        #expect(launcher.handle(undoEvent) == nil)
+        finishUndoTurn()
+        try assertMonospaceStyle(editor, expectedSize: 14)
+        #expect(launcher.handle(redoEvent) == nil)
+        finishUndoTurn()
+        try assertMonospaceStyle(editor, expectedSize: 14)
+    }
+
+    @Test("格式化编辑器在编辑粘贴及不同窗口高度下底部查询栏、状态栏与操作按钮始终完整可见")
+    func 格式化底部栏布局稳固() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let database = try Database(url: root.appendingPathComponent("test.sqlite3"))
+        let controller = FormatterViewController(database: database)
+        let launcher = LauncherController()
+        launcher.panel.alphaValue = 0
+        defer { launcher.hide(); launcher.panel.close() }
+        launcher.show(controller, pluginCommandID: "json-tools:open")
+
+        let views = descendants(controller.view)
+        let editor = try #require(views.compactMap { $0 as? FormatterTextView }.first)
+        let query = try #require(views.compactMap { $0 as? FormatterQueryField }.first)
+        let statusLabel = try #require(views.compactMap { $0 as? NSTextField }.first { $0.stringValue.contains("JSON") })
+        let actionTitles = ["格式化复制", "{}  压缩复制", "\"{}\"  压缩转义复制"]
+        let buttons = actionTitles.compactMap { title in views.compactMap { $0 as? ToolButton }.first { $0.title == title } }
+        try #require(buttons.count == 3)
+
+        // 粘贴超长多行 JSON
+        let bigLines = (0..<80).map { "  \"field_\($0)\": \"value_\($0)\"" }.joined(separator: ",\n")
+        editor.string = "{\n\(bigLines)\n}"
+        editor.didChangeText()
+
+        for height in [CGFloat(670), CGFloat(480), CGFloat(360)] {
+            launcher.resize(height: height)
+            launcher.panel.contentView?.layoutSubtreeIfNeeded()
+            let containerBounds = controller.view.bounds
+            #expect(containerBounds.height > 200)
+
+            for target in ([query, statusLabel] as [NSView]) + buttons {
+                #expect(!target.isHiddenOrHasHiddenAncestor)
+                let rectInRoot = target.convert(target.bounds, to: controller.view)
+                #expect(rectInRoot.height > 0)
+                #expect(rectInRoot.minY >= -1)
+                #expect(rectInRoot.maxY <= containerBounds.maxY + 1)
+            }
+        }
+    }
 }

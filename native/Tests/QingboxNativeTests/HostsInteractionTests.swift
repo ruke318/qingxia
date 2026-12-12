@@ -230,4 +230,85 @@ import QingboxCore
         #expect(launcher.handle(asciiSlash) === asciiSlash)
         #expect(systemEditor.string == beforeSystem)
     }
+
+    @Test("Hosts 编辑器粘贴、编辑、⌘/ 注释切换及撤销重做后字体与行距全程不漂移")
+    func hostsFontAndLineSpacingStability() throws {
+        let (root, _, _, controller) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let launcher = LauncherController()
+        launcher.panel.alphaValue = 0
+        defer { launcher.hide(); launcher.panel.close() }
+        launcher.show(controller, pluginCommandID: "hosts-switch:open")
+
+        let editor = try #require(descendants(controller.view).compactMap { $0 as? NSTextView }.first { $0.isEditable })
+        let expectedFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let expectedSpacing: CGFloat = 12 * 0.55
+
+        func verifyStyle() throws {
+            let typingFont = try #require(editor.typingAttributes[.font] as? NSFont)
+            #expect(typingFont.fontName == expectedFont.fontName)
+            #expect(abs(typingFont.pointSize - 12) < 0.01)
+            let typingPara = try #require(editor.typingAttributes[.paragraphStyle] as? NSParagraphStyle)
+            #expect(abs(typingPara.lineSpacing - expectedSpacing) < 0.01)
+            guard let storage = editor.textStorage, storage.length > 0 else { return }
+            var loc = 0
+            while loc < storage.length {
+                var effective = NSRange()
+                let attrs = storage.attributes(at: loc, effectiveRange: &effective)
+                let font = try #require(attrs[.font] as? NSFont)
+                #expect(font.fontName == expectedFont.fontName)
+                #expect(abs(font.pointSize - 12) < 0.01)
+                let para = try #require(attrs[.paragraphStyle] as? NSParagraphStyle)
+                #expect(abs(para.lineSpacing - expectedSpacing) < 0.01)
+                loc = NSMaxRange(effective)
+            }
+        }
+
+        try verifyStyle()
+
+        let pasteboard = NSPasteboard.general
+        let savedBoard = pasteboard.string(forType: .string)
+        defer {
+            pasteboard.clearContents()
+            if let savedBoard { pasteboard.setString(savedBoard, forType: .string) }
+        }
+        func finishUndoTurn() { RunLoop.main.run(until: Date()) }
+
+        // 全选粘贴
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        pasteboard.clearContents()
+        pasteboard.setString("127.0.0.1 api.local\n10.0.0.9 db.local", forType: .string)
+        editor.paste(nil)
+        finishUndoTurn()
+        try verifyStyle()
+
+        // ⌘/ 注释切换
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        let slashEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: launcher.panel.windowNumber, context: nil,
+            characters: "/", charactersIgnoringModifiers: "/", isARepeat: false, keyCode: 44
+        ))
+        #expect(launcher.handle(slashEvent) == nil)
+        finishUndoTurn()
+        try verifyStyle()
+
+        // ⌘Z 撤销 & ⇧⌘Z 重做
+        let undoEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: launcher.panel.windowNumber, context: nil,
+            characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6
+        ))
+        let redoEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+            windowNumber: launcher.panel.windowNumber, context: nil,
+            characters: "Z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6
+        ))
+        #expect(launcher.handle(undoEvent) == nil)
+        finishUndoTurn()
+        try verifyStyle()
+        #expect(launcher.handle(redoEvent) == nil)
+        finishUndoTurn()
+        try verifyStyle()
+    }
 }

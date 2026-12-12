@@ -4,7 +4,7 @@ import QingboxCore
 @MainActor final class HostsViewController: NSViewController, NSTableViewDelegate, NSTableViewDataSource, NSSearchFieldDelegate {
     private let service: HostsService
     private let table = NSTableView()
-    private let editor = NSTextView()
+    private let editor = ToolEditorTextView()
     private let systemEditor = NSTextView()
     private let titleField = NSTextField()
     private let enabled = ToolToggleButton(frame:.zero)
@@ -46,12 +46,12 @@ import QingboxCore
         let editors=ToolUI.stack([textScroll,systemScroll])
         let right=ToolUI.stack([editorHeading,ToolUI.line(),search,editors])
         let divider=ToolUI.panel(ToolUI.border);divider.widthAnchor.constraint(equalToConstant:1).isActive=true
-        let body=Theme.stack([left,divider,right],vertical:false,spacing:0);body.alignment = .height
+        let body=Theme.stack([left,divider,right],vertical:false,spacing:0);body.alignment = .height;body.setContentHuggingPriority(.defaultLow,for:.vertical);body.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
         let system=ToolUI.button("系统 Hosts",target:self,action:#selector(showSystem))
         let refreshButton=ToolUI.button("刷新",target:self,action:#selector(refresh))
-        status.font = .systemFont(ofSize:9);status.textColor=Theme.secondary;status.lineBreakMode = .byTruncatingTail
+        status.font = .systemFont(ofSize:9);status.textColor=Theme.secondary;status.lineBreakMode = .byTruncatingTail;status.setContentHuggingPriority(.defaultLow,for:.horizontal);status.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         let footer=ToolUI.bar([status,ToolUI.spacer(),system,refreshButton],height:34,padding:18,wash:true)
-        let stack=ToolUI.stack([body,ToolUI.line(),footer]);ToolUI.fill(stack,in:view)
+        let stack=ToolUI.stack([body,ToolUI.line(),footer]);stack.distribution = .fill;ToolUI.fill(stack,in:view)
         NotificationCenter.default.addObserver(self,selector:#selector(editorChanged),name:NSText.didChangeNotification,object:editor)
         refresh()
     }
@@ -85,7 +85,7 @@ import QingboxCore
     }
     private var selectedID:String?{selected.flatMap{groups.indices.contains($0) ? groups[$0].id:nil}}
     private func receive(_ value:[String:Any],focus:String?) throws {
-        groups=try JSONDecoder().decode([HostsGroup].self,from:JSONSerialization.data(withJSONObject:value["groups"]!));version=value["version"] as! String;systemEditor.string=value["systemHosts"] as! String
+        groups=try JSONDecoder().decode([HostsGroup].self,from:JSONSerialization.data(withJSONObject:value["groups"]!));version=value["version"] as! String;systemEditor.string=value["systemHosts"] as! String;ToolUI.syntax(systemEditor,kind:"Hosts")
         drafts=drafts.filter{id,draft in groups.contains{$0.id==id && (draft.name != $0.name || draft.content != $0.content)}}
         let index=focus.flatMap{id in groups.firstIndex{$0.id==id}} ?? (groups.isEmpty ? nil:0)
         selected=nil;table.reloadData();display(index)
@@ -279,9 +279,11 @@ import QingboxCore
         let result = Self.toggleComment(in: editor.string, selectedRange: editor.selectedRange())
         editor.breakUndoCoalescing()
         guard editor.shouldChangeText(in: result.replacementRange, replacementString: result.replacement) else { return false }
-        editor.textStorage?.replaceCharacters(in: result.replacementRange, with: result.replacement)
+        let attributed = NSAttributedString(string: result.replacement, attributes: ToolUI.editorAttributes(for: editor))
+        editor.textStorage?.replaceCharacters(in: result.replacementRange, with: attributed)
         editor.didChangeText()
         editor.setSelectedRange(result.selectedRange)
+        ToolUI.syncEditorTypingAttributes(editor)
         return true
     }
 

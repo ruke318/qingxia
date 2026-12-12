@@ -21,16 +21,16 @@ import QingboxCore
         editor.string=(try? database.pluginValue(pluginID:"json-tools",key:"draft")) as? String ?? ""
         editor.normalizePaste = { [weak self] source in self?.normalized(source) ?? source }
         editor.focusQuery = { [weak self] in guard let self, detectedType == "JSON" else {return};view.window?.makeFirstResponder(query);query.selectText(nil) }
-        query.placeholderString="⌘F 查询 JSONPath，如 data.list[*].id、..name、list[?(@.age > 18)]";query.target=self;query.action=#selector(runQuery);query.delegate=self;query.font = .monospacedSystemFont(ofSize:13,weight:.regular);query.focusRingType = .none;query.isBezeled=false;query.isBordered=false;query.drawsBackground=false;query.textColor=Theme.ink;query.lineBreakMode = .byTruncatingTail;query.placeholderAttributedString=NSAttributedString(string:query.placeholderString ?? "",attributes:[.font:NSFont.monospacedSystemFont(ofSize:13,weight:.regular),.foregroundColor:Theme.secondary.withAlphaComponent(0.65)])
+        query.placeholderString="⌘F 查询 JSONPath，如 data.list[*].id、..name、list[?(@.age > 18)]";query.target=self;query.action=#selector(runQuery);query.delegate=self;query.font = .monospacedSystemFont(ofSize:13,weight:.regular);query.focusRingType = .none;query.isBezeled=false;query.isBordered=false;query.drawsBackground=false;query.textColor=Theme.ink;query.lineBreakMode = .byTruncatingTail;query.placeholderAttributedString=NSAttributedString(string:query.placeholderString ?? "",attributes:[.font:NSFont.monospacedSystemFont(ofSize:13,weight:.regular),.foregroundColor:Theme.secondary.withAlphaComponent(0.65)]);query.setContentHuggingPriority(.defaultLow,for:.horizontal);query.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         queryHistory=(try? database.pluginValue(pluginID:"json-tools",key:"queryHistory")) as? [String] ?? []
         result.isEditable=false;let output=ToolUI.editor(result,size:12,inset:12)
         let resultCopy=ToolUI.button("复制结果",target:self,action:#selector(copyResult),primary:true)
         let pane=ToolUI.stack([ToolUI.bar([ToolUI.label("查询结果"),ToolUI.spacer(),resultCopy],height:36,padding:18,wash:true),ToolUI.line(),output]);pane.isHidden=true;resultPane=pane
-        let workspace=Theme.stack([scroll,pane],vertical:false,spacing:0);workspace.alignment = .height
+        let workspace=Theme.stack([scroll,pane],vertical:false,spacing:0);workspace.alignment = .height;workspace.setContentHuggingPriority(.defaultLow,for:.vertical);workspace.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
         pane.widthAnchor.constraint(equalTo:workspace.widthAnchor,multiplier:0.44).isActive=true
         let icon=FormatterQueryIcon();icon.widthAnchor.constraint(equalToConstant:15).isActive=true;icon.heightAnchor.constraint(equalToConstant:15).isActive=true
         let queryBar=ToolUI.bar([icon,query,ToolUI.label("↑↓ 历史 · Esc 清空",size:10)],height:42,padding:24);self.queryBar=queryBar
-        status.font = .systemFont(ofSize:10);status.textColor=Theme.secondary;status.lineBreakMode = .byTruncatingTail
+        status.font = .systemFont(ofSize:10);status.textColor=Theme.secondary;status.lineBreakMode = .byTruncatingTail;status.setContentHuggingPriority(.defaultLow,for:.horizontal);status.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         lineCount.font = .monospacedDigitSystemFont(ofSize:10,weight:.regular);lineCount.textColor=Theme.secondary
         let statusBar=ToolUI.bar([ToolUI.label("●",size:8),status,ToolUI.spacer(),lineCount],height:30,padding:24)
         let copy=ToolUI.button("格式化复制",target:self,action:#selector(copyText),primary:true)
@@ -38,9 +38,10 @@ import QingboxCore
         let escaped=ToolUI.button("\"{}\"  压缩转义复制",target:self,action:#selector(copyEscaped))
         copyButtons=[copy,compact,escaped]
         let buttons=Theme.stack(copyButtons,vertical:false,spacing:10);buttons.distribution = .fillEqually
-        let actions=ToolUI.panel(ToolUI.wash);ToolUI.fill(buttons,in:actions,insets:NSEdgeInsets(top:13,left:22,bottom:17,right:22));actions.heightAnchor.constraint(equalToConstant:74).isActive=true
+        let actions=ToolUI.panel(ToolUI.wash);ToolUI.fill(buttons,in:actions,insets:NSEdgeInsets(top:13,left:22,bottom:17,right:22));actions.heightAnchor.constraint(equalToConstant:74).isActive=true;actions.setContentHuggingPriority(.required,for:.vertical);actions.setContentCompressionResistancePriority(.required,for:.vertical)
         let divider=ToolUI.line();queryDivider=divider
-        ToolUI.fill(ToolUI.stack([workspace,divider,queryBar,statusBar,ToolUI.line(),actions]),in:view)
+        let rootStack=ToolUI.stack([workspace,divider,queryBar,statusBar,ToolUI.line(),actions]);rootStack.distribution = .fill
+        ToolUI.fill(rootStack,in:view)
         NotificationCenter.default.addObserver(self,selector:#selector(changed),name:NSText.didChangeNotification,object:editor)
         updateStatus()
     }
@@ -90,7 +91,7 @@ import QingboxCore
     private func evaluateQuery() {
         guard detectedType == "JSON",!query.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {resultPane?.isHidden=true;return}
         resultPane?.isHidden=false
-        do {result.string=try JSONPathEngine.evaluate(TextFormatter.json(editor.string,compact:true),path:query.stringValue);ToolUI.syntax(result,kind:"JSON")} catch {result.string=error.localizedDescription}
+        do {result.string=try JSONPathEngine.evaluate(TextFormatter.json(editor.string,compact:true),path:query.stringValue);ToolUI.syntax(result,kind:"JSON")} catch {result.string=error.localizedDescription;ToolUI.applyEditorStyle(to:result)}
     }
     private func rememberQuery() {
         let expression=query.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -112,7 +113,7 @@ import QingboxCore
 }
 
 @MainActor final class FormatterQueryField:NSTextField {}
-@MainActor final class FormatterTextView:NSTextView {
+@MainActor final class FormatterTextView:ToolEditorTextView {
     var normalizePaste:((String)->String)?
     var focusQuery:(()->Void)?
     override func paste(_ sender:Any?) {
@@ -128,9 +129,11 @@ import QingboxCore
         let fullRange=NSRange(location:0,length:fullLength)
         breakUndoCoalescing()
         if shouldChangeText(in:fullRange,replacementString:value) {
-            textStorage?.replaceCharacters(in:fullRange,with:value)
+            let attributed=NSAttributedString(string:value,attributes:ToolUI.editorAttributes(for:self))
+            textStorage?.replaceCharacters(in:fullRange,with:attributed)
             didChangeText()
             setSelectedRange(NSRange(location:0,length:0))
+            ToolUI.syncEditorTypingAttributes(self)
         }
     }
     override func performFindPanelAction(_ sender:Any?) {focusQuery?()}

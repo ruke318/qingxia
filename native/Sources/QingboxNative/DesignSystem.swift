@@ -258,6 +258,43 @@ import AppKit
     }
 }
 
+@MainActor final class QBShortcutPill: NSView {
+    var text: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+
+    init(_ text: String) {
+        self.text = text
+        super.init(frame: .zero)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+    }
+
+    required init?(coder: NSCoder) { fatalError("不支持归档初始化") }
+
+    override var intrinsicContentSize: NSSize {
+        let attrs: [NSAttributedString.Key: Any] = [.font: Theme.Font.captionNumeric]
+        let size = (text as NSString).size(withAttributes: attrs)
+        return NSSize(width: max(22, ceil(size.width) + 14), height: max(20, ceil(size.height) + 4))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds, xRadius: Theme.Radius.keycap, yRadius: Theme.Radius.keycap)
+        Theme.shortcutPillFill.setFill()
+        path.fill()
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: Theme.Font.captionNumeric,
+            .foregroundColor: Theme.secondary
+        ]
+        let size = (text as NSString).size(withAttributes: attrs)
+        (text as NSString).draw(
+            at: NSPoint(x: round(bounds.midX - size.width / 2), y: round(bounds.midY - size.height / 2)),
+            withAttributes: attrs
+        )
+    }
+}
+
 // MARK: - QBKeycap
 
 @MainActor final class QBKeycap: NSView {
@@ -681,9 +718,10 @@ import AppKit
 // MARK: - QBHoverRowView
 
 @MainActor class QBHoverRowView: NSTableRowView {
-    var showsAccentIndicator: Bool = false
+    var showsAccentIndicator: Bool = true
     var rowHorizontalInset: CGFloat = 4
     var rowVerticalInset: CGFloat = 2
+    var rowCornerRadius: CGFloat = Theme.Radius.row
     private(set) var isHovered = false
     private var tracking: NSTrackingArea?
     private var accentObserver: NSObjectProtocol?
@@ -736,13 +774,24 @@ import AppKit
         guard isHovered, !isSelected else { return }
         let rect = bounds.insetBy(dx: rowHorizontalInset, dy: rowVerticalInset)
         Theme.hover.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.row, yRadius: Theme.Radius.row).fill()
+        NSBezierPath(roundedRect: rect, xRadius: rowCornerRadius, yRadius: rowCornerRadius).fill()
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: rowHorizontalInset, dy: rowVerticalInset)
         Theme.rowSelected.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.row, yRadius: Theme.Radius.row).fill()
+        NSBezierPath(roundedRect: rect, xRadius: rowCornerRadius, yRadius: rowCornerRadius).fill()
+        if showsAccentIndicator {
+            let indicatorHeight = max(12, rect.height - 16)
+            let indicator = NSRect(
+                x: rect.minX + 2,
+                y: rect.minY + (rect.height - indicatorHeight) / 2,
+                width: 3,
+                height: indicatorHeight
+            )
+            Theme.accentPalette.accent.setFill()
+            NSBezierPath(roundedRect: indicator, xRadius: 1.5, yRadius: 1.5).fill()
+        }
     }
 }
 
