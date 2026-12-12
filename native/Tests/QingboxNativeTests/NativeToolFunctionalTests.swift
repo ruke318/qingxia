@@ -69,4 +69,109 @@ import QingboxCore
         let reopened=FormatterViewController(database:database)
         #expect(descendants(reopened.view).compactMap{$0 as? FormatterTextView}.first?.string==editor.string)
     }
+
+    @Test("JSON 编辑器光标处/选区粘贴不覆盖全文，空文档/全选自动格式化，普通文本不被破坏，且支持撤销重做与空白区聚焦")
+    func 格式化粘贴撤销与聚焦() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let database = try Database(url: root.appendingPathComponent("test.sqlite3"))
+        let controller = FormatterViewController(database: database)
+        let launcher = LauncherController()
+        launcher.panel.alphaValue = 0
+        defer { launcher.hide(); launcher.panel.close() }
+        launcher.show(controller, pluginCommandID: "json-tools:open")
+        launcher.panel.contentView?.layoutSubtreeIfNeeded()
+
+        let editor = try #require(descendants(controller.view).compactMap { $0 as? FormatterTextView }.first)
+        let scroll = try #require(editor.enclosingScrollView as? ToolEditorScrollView)
+        // 打开自动聚焦到编辑器，且空文档高度撑满可视区域，点击下方空白区也能聚焦
+        #expect(launcher.panel.firstResponder === editor)
+        #expect(editor.allowsUndo == true)
+        #expect(editor.frame.height >= scroll.contentSize.height - 1)
+
+        // 验证失去焦点后点击空白区域可恢复聚焦
+        try #require(launcher.panel.makeFirstResponder(nil))
+        let lowerPoint = scroll.convert(NSPoint(x: 40, y: 10), to: nil)
+        let click = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: lowerPoint, modifierFlags: [], timestamp: 0,
+            windowNumber: launcher.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        scroll.mouseDown(with: click)
+        #expect(launcher.panel.firstResponder === editor)
+
+        let pasteboard = NSPasteboard.general
+        let savedBoard = pasteboard.string(forType: .string)
+        defer {
+            pasteboard.clearContents()
+            if let savedBoard { pasteboard.setString(savedBoard, forType: .string) }
+        }
+
+        // 1. 空文档粘贴 JSON 自动格式化
+        func finishUndoTurn() {
+            RunLoop.main.run(until: Date())
+        }
+        pasteboard.clearContents()
+        pasteboard.setString(#"{"a":1,"b":"hello"}"#, forType: .string)
+        editor.paste(nil)
+        finishUndoTurn()
+        #expect(editor.string == "{\n  \"a\": 1,\n  \"b\": \"hello\"\n}")
+
+        // 2. 光标中间粘贴不覆盖全文，仅在光标位置插入并推进光标
+        let insertLocation = (editor.string as NSString).range(of: "hello").location + 5
+        editor.setSelectedRange(NSRange(location: insertLocation, length: 0))
+        pasteboard.clearContents()
+        pasteboard.setString(" world", forType: .string)
+        editor.paste(nil)
+        finishUndoTurn()
+        #expect(editor.string == "{\n  \"a\": 1,\n  \"b\": \"hello world\"\n}")
+        #expect(editor.selectedRange() == NSRange(location: insertLocation + 6, length: 0))
+
+        // 3. 局部选区替换粘贴不覆盖全文
+        let replaceRange = (editor.string as NSString).range(of: "world")
+        editor.setSelectedRange(replaceRange)
+        pasteboard.clearContents()
+        pasteboard.setString("qingbox", forType: .string)
+        editor.paste(nil)
+        finishUndoTurn()
+        #expect(editor.string == "{\n  \"a\": 1,\n  \"b\": \"hello qingbox\"\n}")
+        #expect(editor.selectedRange() == NSRange(location: replaceRange.location + 7, length: 0))
+
+        // 4. ⌘Z / ⇧⌘Z 撤销与重做（通过非激活面板事件转发）
+        let undoEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: launcher.panel.windowNumber, context: nil,
+            characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6
+        ))
+        let redoEvent = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+            windowNumber: launcher.panel.windowNumber, context: nil,
+            characters: "Z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6
+        ))
+        #expect(launcher.handle(undoEvent) == nil)
+        finishUndoTurn()
+        #expect(editor.string == "{\n  \"a\": 1,\n  \"b\": \"hello world\"\n}")
+        #expect(launcher.handle(redoEvent) == nil)
+        finishUndoTurn()
+        #expect(editor.string == "{\n  \"a\": 1,\n  \"b\": \"hello qingbox\"\n}")
+
+        // 5. 全选覆盖粘贴普通非 JSON 文本，不被 looseJson 改写
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        pasteboard.clearContents()
+        pasteboard.setString("foo:bar, baz", forType: .string)
+        editor.paste(nil)
+        finishUndoTurn()
+        #expect(editor.string == "foo:bar, baz")
+
+        // 6. 全选覆盖粘贴 JSON 自动格式化，且可通过 ⌘Z 撤回
+        editor.setSelectedRange(NSRange(location: 0, length: (editor.string as NSString).length))
+        pasteboard.clearContents()
+        pasteboard.setString(#"{"k":2}"#, forType: .string)
+        editor.paste(nil)
+        finishUndoTurn()
+        #expect(editor.string == "{\n  \"k\": 2\n}")
+        #expect(launcher.handle(undoEvent) == nil)
+        finishUndoTurn()
+        #expect(editor.string == "foo:bar, baz")
+    }
 }

@@ -18,9 +18,8 @@ import QingboxCore
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
         titleLabel.textColor = Theme.ink
         titleLabel.lineBreakMode = .byTruncatingTail
         addSubview(iconView)
@@ -39,51 +38,29 @@ import QingboxCore
 
     override var intrinsicContentSize: NSSize {
         let textWidth = ceil(titleLabel.fittingSize.width)
-        return NSSize(width: min(240, max(82, 10 + 16 + 6 + textWidth + 12)), height: 30)
+        return NSSize(width: min(220, max(56, 18 + 7 + textWidth + 2)), height: 28)
     }
 
     override func layout() {
         super.layout()
-        iconView.frame = NSRect(x: 10, y: round((bounds.height - 16) / 2), width: 16, height: 16)
-        let textHeight: CGFloat = 17
+        iconView.frame = NSRect(x: 0, y: round((bounds.height - 18) / 2), width: 18, height: 18)
+        let textHeight: CGFloat = 18
         titleLabel.frame = NSRect(
-            x: 31,
+            x: 25,
             y: round((bounds.height - textHeight) / 2),
-            width: max(20, bounds.width - 41),
+            width: max(20, bounds.width - 27),
             height: textHeight
         )
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.row, yRadius: Theme.Radius.row)
-
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = Theme.controlShadow
-        shadow.shadowOffset = NSSize(width: 0, height: -1)
-        shadow.shadowBlurRadius = 2
-        shadow.set()
-        NSColor(white: 1, alpha: 0.72).setFill()
-        path.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        Theme.borderControl.setStroke()
-        path.lineWidth = 0.75
-        path.stroke()
     }
 }
 
 @MainActor private final class PluginSearchSlotView: NSView {
     private let iconView = NSImageView()
-    private var isHovered = false
-    private var isFocused = false
-    private var tracking: NSTrackingArea?
     var onClick: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        let cfg = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
+        let cfg = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .regular)
         iconView.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "搜索")?
             .withSymbolConfiguration(cfg)
         iconView.contentTintColor = Theme.tertiary
@@ -93,45 +70,15 @@ import QingboxCore
     required init?(coder: NSCoder) { fatalError("不支持归档初始化") }
 
     func setFocused(_ focused: Bool) {
-        guard isFocused != focused else { return }
-        isFocused = focused
-        iconView.contentTintColor = focused ? Theme.accent : Theme.tertiary
-        needsDisplay = true
+        iconView.contentTintColor = focused ? Theme.secondary : Theme.tertiary
     }
 
     override func layout() {
         super.layout()
-        iconView.frame = NSRect(x: 9, y: round((bounds.height - 14) / 2), width: 14, height: 14)
+        iconView.frame = NSRect(x: 6, y: round((bounds.height - 14) / 2), width: 14, height: 14)
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovered = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false; needsDisplay = true }
     override func mouseDown(with event: NSEvent) { onClick?() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.input, yRadius: Theme.Radius.input)
-        let fill = isFocused ? Theme.surfaceL2Focus : (isHovered ? Theme.surfaceL2Hover : NSColor(white: 1, alpha: 0.52))
-        fill.setFill()
-        path.fill()
-        if isFocused {
-            Theme.accentPalette.focus.setStroke()
-            path.lineWidth = 1.5
-            path.stroke()
-        } else {
-            Theme.borderControl.setStroke()
-            path.lineWidth = 0.75
-            path.stroke()
-        }
-    }
 }
 
 @MainActor final class LauncherFooterBar: NSView {
@@ -144,7 +91,7 @@ import QingboxCore
         revealPair = Self.makeHint(key: "⌘↵", label: "访达")
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = Theme.surfaceL1.cgColor
+        layer?.backgroundColor = NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.015).cgColor
 
         topLine.wantsLayer = true
         topLine.layer?.backgroundColor = Theme.border.cgColor
@@ -247,49 +194,22 @@ import QingboxCore
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.row, yRadius: Theme.Radius.row)
-        (tone == .error ? Theme.dangerSoft : Theme.surfaceL2).setFill()
+        (tone == .error ? Theme.dangerSoft : Theme.surfaceL1).setFill()
         path.fill()
-        (tone == .error ? Theme.dangerBorder : Theme.borderControl).setStroke()
-        path.lineWidth = 0.75
-        path.stroke()
-    }
-}
-
-@MainActor private final class KindBadgePill: NSView {
-    private let text: String
-
-    init(_ text: String) {
-        self.text = text
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) { fatalError("不支持归档初始化") }
-
-    override var intrinsicContentSize: NSSize {
-        let size = (text as NSString).size(withAttributes: [.font: Theme.Font.caption])
-        return NSSize(width: ceil(size.width) + 12, height: 20)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.keycap, yRadius: Theme.Radius.keycap)
-        NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.045).setFill()
-        path.fill()
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: Theme.secondary
-        ]
-        let size = (text as NSString).size(withAttributes: attrs)
-        (text as NSString).draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2), withAttributes: attrs)
+        if tone == .error {
+            Theme.dangerBorder.setStroke()
+            path.lineWidth = 0.75
+            path.stroke()
+        }
     }
 }
 
 @MainActor final class LauncherController: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     static let searchHeaderHeight: CGFloat = 64
-    static let pluginHeaderHeight: CGFloat = 56
-    static let footerHeight: CGFloat = 36
+    static let pluginHeaderHeight: CGFloat = 48
+    static let footerHeight: CGFloat = 32
     static let sectionRowHeight: CGFloat = 26
-    static let entryRowHeight: CGFloat = 56
+    static let entryRowHeight: CGFloat = 52
 
     enum RowItem: Equatable {
         case section(String)
@@ -304,11 +224,12 @@ import QingboxCore
     private let header = LauncherHeader()
     private let searchIcon = NSImageView()
     private let settingsButton = QBButton(symbolName: "gearshape", style: .ghost)
-    private let backButton = QBButton(title: "返回", symbolName: "chevron.left", style: .ghost)
+    private let backButton = QBButton(symbolName: "chevron.left", style: .ghost)
     private let pluginCapsule = PluginBadgeCapsule()
+    private let pluginHeaderDivider = NSView()
     private let pluginSearchSlot = PluginSearchSlotView()
-    private let fullscreenButton = QBButton(title: "全屏", symbolName: "arrow.up.left.and.arrow.down.right", keycapText: "⌘⌃F", style: .ghost)
-    private let pluginSettingsButton = QBButton(title: "设置", symbolName: "gearshape", keycapText: "⌘,", style: .ghost)
+    private let fullscreenButton = QBButton(symbolName: "arrow.up.left.and.arrow.down.right", style: .ghost)
+    private let pluginSettingsButton = QBButton(symbolName: "gearshape", style: .ghost)
     private let contentDivider = NSView()
     private let footerBar = LauncherFooterBar()
     private let noticeCapsule = LauncherNoticeCapsule()
@@ -392,29 +313,32 @@ import QingboxCore
         settingsButton.target = self
         settingsButton.action = #selector(openSettings)
 
-        backButton.symbolPointSize = 11.5
-        backButton.controlHeight = 30
-        backButton.horizontalPadding = 8
+        backButton.symbolPointSize = 13
+        backButton.controlHeight = 28
+        backButton.horizontalPadding = 6
         backButton.toolTip = "返回搜索 (Esc)"
         backButton.target = self
         backButton.action = #selector(goBack)
+
+        pluginHeaderDivider.wantsLayer = true
+        pluginHeaderDivider.layer?.backgroundColor = Theme.border.cgColor
 
         pluginSearchSlot.onClick = { [weak self] in
             guard let self else { return }
             self.panel.makeFirstResponder(self.search)
         }
 
-        fullscreenButton.symbolPointSize = 11.5
-        fullscreenButton.controlHeight = 30
-        fullscreenButton.horizontalPadding = 8
-        fullscreenButton.toolTip = "切换全屏"
+        fullscreenButton.symbolPointSize = 13
+        fullscreenButton.controlHeight = 28
+        fullscreenButton.horizontalPadding = 6
+        fullscreenButton.toolTip = "切换全屏 (⌘⌃F)"
         fullscreenButton.target = self
         fullscreenButton.action = #selector(toggleFullscreen)
         updateFullscreenButtonAppearance()
 
-        pluginSettingsButton.symbolPointSize = 11.5
-        pluginSettingsButton.controlHeight = 30
-        pluginSettingsButton.horizontalPadding = 8
+        pluginSettingsButton.symbolPointSize = 13
+        pluginSettingsButton.controlHeight = 28
+        pluginSettingsButton.horizontalPadding = 6
         pluginSettingsButton.toolTip = "设置与插件 (⌘,)"
         pluginSettingsButton.target = self
         pluginSettingsButton.action = #selector(openSettings)
@@ -422,6 +346,7 @@ import QingboxCore
         header.addSubview(searchIcon)
         header.addSubview(backButton)
         header.addSubview(pluginCapsule)
+        header.addSubview(pluginHeaderDivider)
         header.addSubview(pluginSearchSlot)
         // search 始终位于 header 层级且在 pluginSearchSlot 之上，模式切换时不重挂视图避免丢失焦点。
         header.addSubview(search)
@@ -435,6 +360,7 @@ import QingboxCore
         table.intercellSpacing = .zero
         table.delegate = self
         table.dataSource = self
+        table.style = .plain
         table.backgroundColor = .clear
         table.selectionHighlightStyle = .regular
         table.target = self
@@ -482,7 +408,7 @@ import QingboxCore
 
     private func updateSearchFieldStyle(inPluginMode: Bool) {
         let font: NSFont = inPluginMode ? .systemFont(ofSize: 13, weight: .regular) : Theme.Font.search
-        let placeholder = inPluginMode ? "输入以切回全局搜索…" : "搜索插件、应用、文件或目录…"
+        let placeholder = inPluginMode ? "搜索…" : "搜索插件、应用、文件或目录…"
         search.font = font
         search.placeholderAttributedString = NSAttributedString(
             string: placeholder,
@@ -492,12 +418,15 @@ import QingboxCore
 
     private func updateFullscreenButtonAppearance() {
         let isFullscreen = restoreFrame != nil
-        fullscreenButton.title = isFullscreen ? "还原" : "全屏"
+        fullscreenButton.title = ""
+        fullscreenButton.keycapText = nil
         fullscreenButton.symbolName = isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+        let actionLabel = isFullscreen ? "还原窗口" : "切换全屏"
         if let shortcut = fullscreenShortcut, let binding = try? ShortcutBinding(shortcut) {
-            fullscreenButton.keycapText = binding.display.replacingOccurrences(of: " ", with: "")
+            let compact = binding.display.replacingOccurrences(of: " ", with: "")
+            fullscreenButton.toolTip = "\(actionLabel) (\(compact))"
         } else {
-            fullscreenButton.keycapText = nil
+            fullscreenButton.toolTip = actionLabel
         }
     }
 
@@ -603,7 +532,13 @@ import QingboxCore
         presentedAt = ProcessInfo.processInfo.systemUptime
         panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(controller.view)
+        if let formatter = controller as? FormatterViewController {
+            panel.makeFirstResponder(formatter.preferredFirstResponder)
+        } else if let hosts = controller as? HostsViewController {
+            panel.makeFirstResponder(hosts.preferredFirstResponder)
+        } else {
+            panel.makeFirstResponder(controller.view)
+        }
     }
 
     private func positionOnPointerScreen(height: CGFloat) {
@@ -737,37 +672,41 @@ import QingboxCore
         if isPlugin {
             let headerH = Self.pluginHeaderHeight
             header.frame = NSRect(x: 0, y: size.height - headerH, width: size.width, height: headerH)
-            header.layer?.backgroundColor = Theme.surfaceL1.cgColor
+            header.layer?.backgroundColor = NSColor.clear.cgColor
 
             searchIcon.isHidden = true
             settingsButton.isHidden = true
             backButton.isHidden = false
             pluginCapsule.isHidden = false
+            pluginHeaderDivider.isHidden = false
             pluginSearchSlot.isHidden = false
             fullscreenButton.isHidden = false
             pluginSettingsButton.isHidden = false
 
-            let controlY = round((headerH - 30) / 2)
-            let padX: CGFloat = 14
-            let gap: CGFloat = 8
+            let controlH: CGFloat = 28
+            let controlY = round((headerH - controlH) / 2)
+            let padX: CGFloat = 12
 
             let backW = ceil(backButton.intrinsicContentSize.width)
-            backButton.frame = NSRect(x: padX, y: controlY, width: backW, height: 30)
+            backButton.frame = NSRect(x: padX, y: controlY, width: backW, height: controlH)
 
             let capsuleW = ceil(pluginCapsule.intrinsicContentSize.width)
-            let capsuleX = backButton.frame.maxX + gap
-            pluginCapsule.frame = NSRect(x: capsuleX, y: controlY, width: capsuleW, height: 30)
+            let capsuleX = backButton.frame.maxX + 6
+            pluginCapsule.frame = NSRect(x: capsuleX, y: controlY, width: capsuleW, height: controlH)
+
+            let dividerX = pluginCapsule.frame.maxX + 10
+            pluginHeaderDivider.frame = NSRect(x: dividerX, y: round((headerH - 16) / 2), width: 1, height: 16)
 
             let settingsW = ceil(pluginSettingsButton.intrinsicContentSize.width)
             let fullscreenW = ceil(fullscreenButton.intrinsicContentSize.width)
-            pluginSettingsButton.frame = NSRect(x: size.width - padX - settingsW, y: controlY, width: settingsW, height: 30)
-            fullscreenButton.frame = NSRect(x: pluginSettingsButton.frame.minX - 6 - fullscreenW, y: controlY, width: fullscreenW, height: 30)
+            pluginSettingsButton.frame = NSRect(x: size.width - padX - settingsW, y: controlY, width: settingsW, height: controlH)
+            fullscreenButton.frame = NSRect(x: pluginSettingsButton.frame.minX - 4 - fullscreenW, y: controlY, width: fullscreenW, height: controlH)
 
-            let slotMinX = pluginCapsule.frame.maxX + 10
+            let slotMinX = dividerX + 10
             let slotMaxX = fullscreenButton.frame.minX - 10
-            let slotWidth = max(120, slotMaxX - slotMinX)
-            pluginSearchSlot.frame = NSRect(x: slotMinX, y: controlY, width: slotWidth, height: 30)
-            search.frame = NSRect(x: slotMinX + 28, y: controlY, width: max(80, slotWidth - 36), height: 30)
+            let slotWidth = max(100, slotMaxX - slotMinX)
+            pluginSearchSlot.frame = NSRect(x: slotMinX, y: controlY, width: slotWidth, height: controlH)
+            search.frame = NSRect(x: slotMinX + 25, y: controlY, width: max(60, slotWidth - 28), height: controlH)
 
             contentDivider.isHidden = false
             contentDivider.frame = NSRect(x: 0, y: size.height - headerH - 1, width: size.width, height: 1)
@@ -781,7 +720,7 @@ import QingboxCore
             return
         }
 
-        // 搜索态（64pt 顶栏 + 可选结果列表 + 36pt 键帽底栏 / 独立轻胶囊提示）
+        // 搜索态（64pt 顶栏 + 可选结果列表 + 32pt 轻透底栏 / 独立轻提示）
         let headerH = Self.searchHeaderHeight
         header.frame = NSRect(x: 0, y: size.height - headerH, width: size.width, height: headerH)
         header.layer?.backgroundColor = NSColor.clear.cgColor
@@ -790,6 +729,7 @@ import QingboxCore
         settingsButton.isHidden = false
         backButton.isHidden = true
         pluginCapsule.isHidden = true
+        pluginHeaderDivider.isHidden = true
         pluginSearchSlot.isHidden = true
         fullscreenButton.isHidden = true
         pluginSettingsButton.isHidden = true
@@ -907,15 +847,6 @@ import QingboxCore
         switch kind {
         case .command: return "插件与命令"
         case .application: return "应用程序"
-        case .directory: return "目录"
-        case .file: return "文件"
-        }
-    }
-
-    private static func kindBadgeTitle(for kind: SearchEntry.Kind) -> String {
-        switch kind {
-        case .command: return "插件"
-        case .application: return "应用"
         case .directory: return "目录"
         case .file: return "文件"
         }
@@ -1048,7 +979,7 @@ import QingboxCore
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         guard rows.indices.contains(row), case .entry = rows[row] else { return NSTableRowView() }
         let rowView = QBHoverRowView()
-        rowView.showsAccentIndicator = true
+        rowView.showsAccentIndicator = false
         rowView.rowHorizontalInset = 6
         rowView.rowVerticalInset = 2
         return rowView
@@ -1074,55 +1005,39 @@ import QingboxCore
         case .entry(let item):
             let cell = NSTableCellView()
 
-            // 图标背板
-            let iconContainer = NSView()
-            iconContainer.translatesAutoresizingMaskIntoConstraints = false
+            // 图标统一 26×26 干净对齐，不包裹冗余白底边框盒
             let image = NSImageView()
             image.imageScaling = .scaleProportionallyUpOrDown
             image.translatesAutoresizingMaskIntoConstraints = false
-            let iconSize: CGFloat
             if item.kind == .command {
-                iconContainer.wantsLayer = true
-                iconContainer.layer?.cornerRadius = Theme.Radius.row
-                iconContainer.layer?.backgroundColor = NSColor(white: 1, alpha: 0.72).cgColor
-                iconContainer.layer?.borderWidth = 0.5
-                iconContainer.layer?.borderColor = Theme.borderControl.cgColor
-                iconSize = 22
                 image.image = commandIcons[item.id] ?? PluginIcon.fallback
+            } else if let cached = icons.object(forKey: item.id as NSString) {
+                image.image = cached
             } else {
-                iconSize = 32
-                if let cached = icons.object(forKey: item.id as NSString) {
-                    image.image = cached
-                } else {
-                    let loaded = NSWorkspace.shared.icon(forFile: item.id)
-                    icons.setObject(loaded, forKey: item.id as NSString)
-                    image.image = loaded
-                }
+                let loaded = NSWorkspace.shared.icon(forFile: item.id)
+                icons.setObject(loaded, forKey: item.id as NSString)
+                image.image = loaded
             }
-            iconContainer.addSubview(image)
-            cell.addSubview(iconContainer)
+            cell.addSubview(image)
 
-            // 右侧快捷键键帽 + 类别胶囊（AutoLayout 右对齐）
-            var accessories: [NSView] = []
+            // 右侧仅保留极低调的无边框快捷键提示（已由分组头区分类型，去掉重复类别胶囊）
+            let shortcutText: String?
             if item.kind == .command, let shortcutDisplay = commandShortcuts[item.id], !shortcutDisplay.isEmpty {
-                let compact = shortcutDisplay.replacingOccurrences(of: " ", with: "")
-                accessories.append(QBKeycap(compact))
+                shortcutText = shortcutDisplay.replacingOccurrences(of: " ", with: "")
             } else if item.kind == .directory {
-                accessories.append(QBKeycap("Tab"))
+                shortcutText = "Tab"
+            } else {
+                shortcutText = nil
             }
-            let kindPill = KindBadgePill(Self.kindBadgeTitle(for: item.kind))
-            kindPill.setContentHuggingPriority(.required, for: .horizontal)
-            kindPill.setContentCompressionResistancePriority(.required, for: .horizontal)
-            accessories.append(kindPill)
 
-            let rightStack = NSStackView(views: accessories)
-            rightStack.orientation = .horizontal
-            rightStack.alignment = .centerY
-            rightStack.spacing = 6
-            rightStack.translatesAutoresizingMaskIntoConstraints = false
-            rightStack.setContentHuggingPriority(.required, for: .horizontal)
-            rightStack.setContentCompressionResistancePriority(.required, for: .horizontal)
-            cell.addSubview(rightStack)
+            let shortcutLabel = NSTextField(labelWithString: shortcutText ?? "")
+            shortcutLabel.font = Theme.Font.captionNumeric
+            shortcutLabel.textColor = Theme.tertiary
+            shortcutLabel.isHidden = shortcutText == nil
+            shortcutLabel.translatesAutoresizingMaskIntoConstraints = false
+            shortcutLabel.setContentHuggingPriority(.required, for: .horizontal)
+            shortcutLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            cell.addSubview(shortcutLabel)
 
             let title = NSTextField(labelWithString: "")
             title.attributedStringValue = Self.highlightedTitle(item.title, query: currentQuery)
@@ -1140,27 +1055,25 @@ import QingboxCore
             cell.addSubview(title)
             cell.addSubview(subtitle)
 
+            let trailingAnchorTarget = shortcutText == nil ? cell.trailingAnchor : shortcutLabel.leadingAnchor
+            let trailingOffset: CGFloat = shortcutText == nil ? -16 : -12
+
             NSLayoutConstraint.activate([
-                iconContainer.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 16),
-                iconContainer.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                iconContainer.widthAnchor.constraint(equalToConstant: 36),
-                iconContainer.heightAnchor.constraint(equalToConstant: 36),
+                image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 16),
+                image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                image.widthAnchor.constraint(equalToConstant: 26),
+                image.heightAnchor.constraint(equalToConstant: 26),
 
-                image.centerXAnchor.constraint(equalTo: iconContainer.centerXAnchor),
-                image.centerYAnchor.constraint(equalTo: iconContainer.centerYAnchor),
-                image.widthAnchor.constraint(equalToConstant: iconSize),
-                image.heightAnchor.constraint(equalToConstant: iconSize),
+                shortcutLabel.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -20),
+                shortcutLabel.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
 
-                rightStack.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -16),
-                rightStack.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-
-                title.leadingAnchor.constraint(equalTo: iconContainer.trailingAnchor, constant: 11),
-                title.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -12),
-                title.topAnchor.constraint(equalTo: cell.topAnchor, constant: 9),
+                title.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 12),
+                title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchorTarget, constant: trailingOffset),
+                title.topAnchor.constraint(equalTo: cell.topAnchor, constant: 8),
 
                 subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-                subtitle.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -12),
-                subtitle.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -9)
+                subtitle.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchorTarget, constant: trailingOffset),
+                subtitle.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -8)
             ])
             return cell
         }
@@ -1193,8 +1106,22 @@ import QingboxCore
         guard panel.isKeyWindow, isRecordingShortcut?() != true else { return event }
         guard (panel.firstResponder as? NSTextView)?.hasMarkedText() != true else { return event }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == [.command, .shift], let key = event.charactersIgnoringModifiers?.lowercased(), key == "z" {
+            if let textView = panel.firstResponder as? NSTextView, textView.isEditable, textView.allowsUndo, let undoManager = textView.undoManager {
+                if undoManager.canRedo { undoManager.redo() }
+                return nil
+            }
+            if NSApp.sendAction(Selector(("redo:")), to: nil, from: nil) { return nil }
+        }
         if modifiers == .command, let key = event.charactersIgnoringModifiers?.lowercased() {
             if key == "w" { hide(); return nil }
+            if key == "z" {
+                if let textView = panel.firstResponder as? NSTextView, textView.isEditable, textView.allowsUndo, let undoManager = textView.undoManager {
+                    if undoManager.canUndo { undoManager.undo() }
+                    return nil
+                }
+                if NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) { return nil }
+            }
             // 非激活面板没有可用的应用菜单，与旧版一样直接转发编辑命令。
             let actions: [String: Selector] = [
                 "x": #selector(NSText.cut(_:)),
@@ -1204,6 +1131,7 @@ import QingboxCore
             ]
             if let action = actions[key], NSApp.sendAction(action, to: nil, from: nil) { return nil }
             if key == "s", let hosts = content as? HostsViewController { hosts.save(); return nil }
+            if (key == "/" || event.keyCode == 44), let hosts = content as? HostsViewController, hosts.toggleComment() { return nil }
             if key == "f", content != nil, !(content is PluginHostController) {
                 let sender = NSMenuItem()
                 sender.tag = 1

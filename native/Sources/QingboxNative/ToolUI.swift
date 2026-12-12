@@ -67,7 +67,7 @@ import AppKit
     }
 
     static func editor(_ text: NSTextView, size: CGFloat = 14, inset: CGFloat = 19, gutter: Bool = false) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = ToolEditorScrollView()
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
@@ -75,6 +75,7 @@ import AppKit
         scroll.scrollerStyle = .overlay
         scroll.documentView = text
         text.isRichText = false
+        text.allowsUndo = true
         text.drawsBackground = false
         text.textColor = Theme.ink
         text.insertionPointColor = Theme.accent
@@ -101,6 +102,7 @@ import AppKit
             scroll.hasVerticalRuler = true
             scroll.rulersVisible = true
         }
+        scroll.syncDocumentMinimumHeight()
         return scroll
     }
 
@@ -131,6 +133,48 @@ import AppKit
             }
         }
         storage.endEditing()
+    }
+}
+
+@MainActor final class ToolEditorScrollView: NSScrollView {
+    override func layout() {
+        super.layout()
+        syncDocumentMinimumHeight()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        syncDocumentMinimumHeight()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let textView = documentView as? NSTextView, textView.isEditable {
+            window?.makeFirstResponder(textView)
+            let location = textView.convert(event.locationInWindow, from: nil)
+            if textView.bounds.contains(location) {
+                textView.mouseDown(with: event)
+                return
+            }
+            let end = (textView.string as NSString).length
+            textView.setSelectedRange(NSRange(location: end, length: 0))
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    func syncDocumentMinimumHeight() {
+        guard let textView = documentView as? NSTextView else { return }
+        let visible = contentSize
+        guard visible.width > 0 || visible.height > 0 else { return }
+        let minHeight = max(0, visible.height)
+        if abs(textView.minSize.height - minHeight) > 0.5 {
+            textView.minSize = NSSize(width: 0, height: minHeight)
+        }
+        let targetWidth = visible.width > 0 ? visible.width : textView.frame.width
+        let targetHeight = max(textView.frame.height, minHeight)
+        if abs(textView.frame.width - targetWidth) > 0.5 || textView.frame.height < minHeight - 0.5 {
+            textView.setFrameSize(NSSize(width: targetWidth, height: targetHeight))
+        }
     }
 }
 

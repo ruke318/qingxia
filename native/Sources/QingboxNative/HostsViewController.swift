@@ -9,7 +9,7 @@ import QingboxCore
     private let titleField = NSTextField()
     private let enabled = ToolToggleButton(frame:.zero)
     private let search = NSSearchField()
-    private let status = NSTextField(labelWithString:"⌘S 保存当前分组，开关立即应用")
+    private let status = NSTextField(labelWithString:"⌘S 保存当前分组，⌘/ 注释，开关立即应用")
     private let saveButton = ToolUI.button("保存",target:nil,action:NSSelectorFromString("save"))
     private let mode = NSSegmentedControl(labels:["当前分组","系统 Hosts"],trackingMode:.selectOne,target:nil,action:nil)
     private var groups: [HostsGroup] = []
@@ -19,7 +19,9 @@ import QingboxCore
     private var confirmationAlert:NSAlert?
     private struct Draft:Equatable{var name:String;var content:String}
     private var drafts:[String:Draft]=[:]
+    private var displayedGroupID:String?
     private var saving=false
+    var preferredFirstResponder: NSResponder { (mode.selectedSegment == 0 && editor.isEditable) ? editor : view }
     init(service: HostsService) { self.service = service; super.init(nibName:nil,bundle:nil) }
     required init?(coder: NSCoder) { fatalError("不支持归档初始化") }
     override func loadView() {
@@ -73,8 +75,12 @@ import QingboxCore
     private func display(_ index: Int?) {
         selected = index
         let group = index.flatMap { groups.indices.contains($0) ? groups[$0] : nil }
+        let nextID = group?.id
+        let switchedGroup = displayedGroupID != nextID
+        displayedGroupID = nextID
         let draft=group.flatMap{drafts[$0.id]},name=draft?.name ?? group?.name ?? "",content=draft?.content ?? group?.content ?? ""
         if titleField.stringValue != name{titleField.stringValue=name};if editor.string != content{editor.string=content}
+        if switchedGroup { editor.undoManager?.removeAllActions() }
         titleField.isEnabled = group != nil; editor.isEditable = group != nil;updateControls();ToolUI.syntax(editor,kind:"Hosts")
     }
     private var selectedID:String?{selected.flatMap{groups.indices.contains($0) ? groups[$0].id:nil}}
@@ -118,6 +124,167 @@ import QingboxCore
     @objc private func toggleRow(_ sender:NSButton) {toggle(sender.tag,to:sender.state == .on)}
     @objc private func toggleEnabled() {guard let selected else{return};toggle(selected,to:enabled.state == .on)}
     @objc private func switchMode() { editor.enclosingScrollView?.isHidden = mode.selectedSegment != 0; systemEditor.enclosingScrollView?.isHidden = mode.selectedSegment == 0;updateControls();find() }
+    struct CommentToggleResult: Equatable {
+        let replacementRange: NSRange
+        let replacement: String
+        let selectedRange: NSRange
+    }
+
+    static func toggleComment(in text: String, selectedRange: NSRange) -> CommentToggleResult {
+        let ns = text as NSString
+        let totalLength = ns.length
+        let startLoc = min(max(0, selectedRange.location), totalLength)
+        let endLoc = min(max(startLoc, NSMaxRange(selectedRange)), totalLength)
+        let clamped = NSRange(location: startLoc, length: endLoc - startLoc)
+
+        let blockRange: NSRange
+        if clamped.length > 0, endLoc > startLoc {
+            let prevChar = ns.character(at: endLoc - 1)
+            if prevChar == 0x0A || prevChar == 0x0D {
+                blockRange = ns.lineRange(for: NSRange(location: startLoc, length: clamped.length - 1))
+            } else {
+                blockRange = ns.lineRange(for: clamped)
+            }
+        } else {
+            blockRange = ns.lineRange(for: clamped)
+        }
+
+        struct LinePart {
+            let range: NSRange
+            let content: String
+            let ending: String
+            let indentLength: Int
+            let isBlank: Bool
+            let isCommented: Bool
+            let commentPrefixLength: Int
+        }
+
+        var lines: [LinePart] = []
+        if blockRange.length == 0 {
+            lines.append(LinePart(range: blockRange, content: "", ending: "", indentLength: 0, isBlank: true, isCommented: false, commentPrefixLength: 0))
+        } else {
+            var cursor = blockRange.location
+            let blockEnd = NSMaxRange(blockRange)
+            while cursor < blockEnd {
+                let r = ns.lineRange(for: NSRange(location: cursor, length: 0))
+                var contentLen = r.length
+                if contentLen >= 2, ns.character(at: r.location + contentLen - 2) == 0x0D, ns.character(at: r.location + contentLen - 1) == 0x0A {
+                    contentLen -= 2
+                } else if contentLen >= 1, (ns.character(at: r.location + contentLen - 1) == 0x0A || ns.character(at: r.location + contentLen - 1) == 0x0D) {
+                    contentLen -= 1
+                }
+                let content = ns.substring(with: NSRange(location: r.location, length: contentLen))
+                let ending = ns.substring(with: NSRange(location: r.location + contentLen, length: r.length - contentLen))
+                var indent = 0
+                while indent < contentLen {
+                    let ch = ns.character(at: r.location + indent)
+                    if ch == 0x20 || ch == 0x09 { indent += 1 } else { break }
+                }
+                let isBlank = indent == contentLen
+                var isCommented = false
+                var commentPrefixLen = 0
+                if !isBlank, ns.character(at: r.location + indent) == 0x23 {
+                    isCommented = true
+                    commentPrefixLen = (indent + 1 < contentLen && ns.character(at: r.location + indent + 1) == 0x20) ? 2 : 1
+                }
+                lines.append(LinePart(range: r, content: content, ending: ending, indentLength: indent, isBlank: isBlank, isCommented: isCommented, commentPrefixLength: commentPrefixLen))
+                cursor = NSMaxRange(r)
+            }
+        }
+
+        let nonBlank = lines.filter { !$0.isBlank }
+        let shouldComment = nonBlank.isEmpty ? true : nonBlank.contains { !$0.isCommented }
+
+        struct LineEdit {
+            let lineStart: Int
+            let lineEnd: Int
+            let editPos: Int
+            let delta: Int
+        }
+
+        var output = ""
+        var edits: [LineEdit] = []
+        for line in lines {
+            let lineNS = line.content as NSString
+            let indentText = lineNS.substring(to: line.indentLength)
+            let restText = lineNS.substring(from: line.indentLength)
+            let editPos = line.range.location + line.indentLength
+            let delta: Int
+            if shouldComment {
+                if line.isBlank && !nonBlank.isEmpty {
+                    output += line.content + line.ending
+                    delta = 0
+                } else {
+                    output += indentText + "# " + restText + line.ending
+                    delta = 2
+                }
+            } else {
+                if line.isCommented {
+                    let uncommented = (restText as NSString).substring(from: line.commentPrefixLength)
+                    output += indentText + uncommented + line.ending
+                    delta = -line.commentPrefixLength
+                } else {
+                    output += line.content + line.ending
+                    delta = 0
+                }
+            }
+            edits.append(LineEdit(lineStart: line.range.location, lineEnd: NSMaxRange(line.range), editPos: editPos, delta: delta))
+        }
+
+        func mapPosition(_ original: Int, keepLineStartOnComment: Bool) -> Int {
+            var cumulative = 0
+            for edit in edits {
+                if original < edit.lineStart {
+                    return original + cumulative
+                }
+                if original <= edit.lineEnd {
+                    if original < edit.editPos {
+                        return original + cumulative
+                    }
+                    if edit.delta > 0 {
+                        if keepLineStartOnComment && original == edit.lineStart {
+                            return original + cumulative
+                        }
+                        return original + cumulative + edit.delta
+                    } else if edit.delta < 0 {
+                        let removed = -edit.delta
+                        if original < edit.editPos + removed {
+                            return edit.editPos + cumulative
+                        }
+                        return original + cumulative + edit.delta
+                    } else {
+                        return original + cumulative
+                    }
+                }
+                cumulative += edit.delta
+            }
+            return original + cumulative
+        }
+
+        let newRange: NSRange
+        if clamped.length == 0 {
+            let loc = mapPosition(startLoc, keepLineStartOnComment: false)
+            newRange = NSRange(location: loc, length: 0)
+        } else {
+            let newStart = mapPosition(startLoc, keepLineStartOnComment: true)
+            let newEnd = mapPosition(endLoc, keepLineStartOnComment: false)
+            newRange = NSRange(location: newStart, length: max(0, newEnd - newStart))
+        }
+        return CommentToggleResult(replacementRange: blockRange, replacement: output, selectedRange: newRange)
+    }
+
+    @discardableResult @objc func toggleComment() -> Bool {
+        guard !saving, mode.selectedSegment == 0, editor.isEditable, !editor.hasMarkedText(),
+              view.window?.firstResponder === editor else { return false }
+        let result = Self.toggleComment(in: editor.string, selectedRange: editor.selectedRange())
+        editor.breakUndoCoalescing()
+        guard editor.shouldChangeText(in: result.replacementRange, replacementString: result.replacement) else { return false }
+        editor.textStorage?.replaceCharacters(in: result.replacementRange, with: result.replacement)
+        editor.didChangeText()
+        editor.setSelectedRange(result.selectedRange)
+        return true
+    }
+
     @objc func save() {
         guard !saving,mode.selectedSegment==0,!editor.hasMarkedText(),(titleField.currentEditor() as? NSTextView)?.hasMarkedText() != true else{return}
         commitEditor();guard let selected,groups.indices.contains(selected),let draft=drafts[groups[selected].id] else{return}

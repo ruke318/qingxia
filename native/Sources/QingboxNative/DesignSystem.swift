@@ -277,28 +277,16 @@ import AppKit
     override var intrinsicContentSize: NSSize {
         let attrs: [NSAttributedString.Key: Any] = [.font: Theme.Font.keycap]
         let size = (text as NSString).size(withAttributes: attrs)
-        return NSSize(width: max(20, ceil(size.width) + 10), height: 20)
+        return NSSize(width: max(18, ceil(size.width) + 9), height: 18)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.keycap, yRadius: Theme.Radius.keycap)
-
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowColor = Theme.controlShadow
-        shadow.shadowOffset = NSSize(width: 0, height: -1)
-        shadow.shadowBlurRadius = 1.5
-        shadow.set()
-        let fill = highlighted ? Theme.accentPalette.selected : NSColor(white: 1, alpha: 0.72)
+        let path = NSBezierPath(roundedRect: bounds, xRadius: 4.5, yRadius: 4.5)
+        let fill = highlighted
+            ? Theme.accentPalette.accentSoft
+            : NSColor(srgbRed: 28 / 255, green: 36 / 255, blue: 48 / 255, alpha: 0.055)
         fill.setFill()
         path.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        let stroke = highlighted ? Theme.accentPalette.accentBorder : Theme.borderControl
-        stroke.setStroke()
-        path.lineWidth = 0.5
-        path.stroke()
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: Theme.Font.keycap,
@@ -752,17 +740,9 @@ import AppKit
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        let palette = Theme.accentPalette
         let rect = bounds.insetBy(dx: rowHorizontalInset, dy: rowVerticalInset)
-        palette.selected.setFill()
+        Theme.rowSelected.setFill()
         NSBezierPath(roundedRect: rect, xRadius: Theme.Radius.row, yRadius: Theme.Radius.row).fill()
-
-        if showsAccentIndicator {
-            let barHeight = min(24, max(12, rect.height - 16))
-            let barRect = NSRect(x: rect.minX + 3, y: rect.midY - barHeight / 2, width: 3, height: barHeight)
-            palette.accent.setFill()
-            NSBezierPath(roundedRect: barRect, xRadius: 1.5, yRadius: 1.5).fill()
-        }
     }
 }
 

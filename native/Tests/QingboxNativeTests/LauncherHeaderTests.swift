@@ -62,7 +62,7 @@ import Testing
         #expect(launcher.isVisible)
     }
 
-    @Test("插件态展示 56pt 单行整合头，且随时打字立刻切回全局搜索并保持焦点")
+    @Test("插件态展示 48pt 清爽单行整合头，且随时打字立刻切回全局搜索并保持焦点")
     func pluginHeader() throws {
         _ = NSApplication.shared
         let launcher = LauncherController()
@@ -82,15 +82,16 @@ import Testing
         tool.view = NSView()
         launcher.show(tool, pluginCommandID: "json-tools:open")
 
-        // 单行插件头：56pt 高，包含返回钮、插件身份胶囊、轻量可编辑搜索位、全屏钮与设置钮
+        // 单行插件头：48pt 高，左纯箭头返回 + 无框图标标题，中无边框安静搜索位，右纯图标全屏/设置钮
+        #expect(LauncherController.pluginHeaderHeight == 48)
         #expect(header.frame.height == LauncherController.pluginHeaderHeight)
         #expect(field.isEditable)
         #expect(!field.isHiddenOrHasHiddenAncestor)
         let views = descendants(root)
         let visibleButtons = views.compactMap { $0 as? QBButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
-        #expect(visibleButtons.contains { $0.title == "返回" })
-        #expect(visibleButtons.contains { $0.title == "全屏" && $0.keycapText == "⌘⌃F" })
-        #expect(visibleButtons.contains { $0.title == "设置" && $0.keycapText == "⌘," })
+        #expect(visibleButtons.contains { $0.symbolName == "chevron.left" && $0.title.isEmpty })
+        #expect(visibleButtons.contains { $0.symbolName == "arrow.up.left.and.arrow.down.right" && $0.title.isEmpty && $0.keycapText == nil && $0.toolTip?.contains("⌘⌃F") == true })
+        #expect(visibleButtons.contains { $0.symbolName == "gearshape" && $0.title.isEmpty && $0.keycapText == nil && $0.toolTip?.contains("⌘,") == true })
         let capsule = try #require(views.compactMap { $0 as? PluginBadgeCapsule }.first { !$0.isHiddenOrHasHiddenAncestor })
         #expect(capsule.titleText == "格式化编辑器")
 

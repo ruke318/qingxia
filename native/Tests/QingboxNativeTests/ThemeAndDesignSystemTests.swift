@@ -78,8 +78,8 @@ import QingboxCore
         #expect(primary.intrinsicContentSize.width > 50)
 
         let keycap = QBKeycap("⌘⌃F")
-        #expect(keycap.intrinsicContentSize.height == 20)
-        #expect(keycap.intrinsicContentSize.width >= 20)
+        #expect(keycap.intrinsicContentSize.height == 18)
+        #expect(keycap.intrinsicContentSize.width >= 18)
 
         let segmented = QBSegmented(segments: ["全部", "文本", "图片", "文件"])
         #expect(segmented.selectedIndex == 0)
@@ -132,18 +132,30 @@ import QingboxCore
         #expect(matchedColor == palette.accentText)
         #expect(normalColor == Theme.ink)
 
-        // 底栏键帽：左侧 ↑↓ / ↵ / Tab，右侧 Esc
+        // 底栏键帽：32pt 轻透底栏，左侧 ↑↓ / ↵ / Tab，右侧 Esc
         let root = try #require(launcher.panel.contentView)
         let footer = try #require(descendants(root).compactMap { $0 as? LauncherFooterBar }.first)
         #expect(!footer.isHidden)
+        #expect(LauncherController.footerHeight == 32)
         let caps = descendants(footer).compactMap { $0 as? QBKeycap }.map(\.text)
         #expect(caps.contains("↑↓"))
         #expect(caps.contains("↵"))
         #expect(caps.contains("Tab"))
         #expect(caps.contains("Esc"))
 
+        // 列表行精简：无左侧亮蓝竖条、无重复类型胶囊、无键帽白框
+        let table = try #require(descendants(root).compactMap { $0 as? NSTableView }.first)
+        if let selectedRowView = launcher.tableView(table, rowViewForRow: 1) as? QBHoverRowView {
+            #expect(selectedRowView.showsAccentIndicator == false)
+        }
+        let firstCell = try #require(launcher.tableView(table, viewFor: table.tableColumns.first, row: 1))
+        #expect(descendants(firstCell).compactMap { $0 as? QBKeycap }.isEmpty)
+        let cellLabels = descendants(firstCell).compactMap { ($0 as? NSTextField)?.stringValue }
+        #expect(cellLabels.contains("⌥⇧J"))
+        #expect(!cellLabels.contains("插件"))
+
         // 渲染离屏视觉预览图到系统临时目录
-        let previewDir = URL(fileURLWithPath: "/tmp/agent-work/qingbox-ui-p0")
+        let previewDir = URL(fileURLWithPath: "/tmp/agent-work/json-hosts-ui-fix")
         try FileManager.default.createDirectory(at: previewDir, withIntermediateDirectories: true)
         root.layoutSubtreeIfNeeded()
         let canvasSize = NSSize(width: root.bounds.width + 64, height: root.bounds.height + 64)
@@ -164,24 +176,21 @@ import QingboxCore
             card.shadow?.shadowBlurRadius = 18
             card.shadow?.shadowOffset = NSSize(width: 0, height: -6)
             snapshot.addSubview(card)
-            if let fullRep = snapshot.bitmapImageRepForCachingDisplay(in: snapshot.bounds),
-               let png = fullRep.representation(using: .png, properties: [:]) {
+            if let fullRep = snapshot.bitmapImageRepForCachingDisplay(in: snapshot.bounds) {
                 snapshot.cacheDisplay(in: snapshot.bounds, to: fullRep)
                 if let finalPng = fullRep.representation(using: .png, properties: [:]) {
-                    try finalPng.write(to: previewDir.appendingPathComponent("launcher-preview.png"))
-                } else {
-                    try png.write(to: previewDir.appendingPathComponent("launcher-preview.png"))
+                    try finalPng.write(to: previewDir.appendingPathComponent("launcher-clean.png"))
                 }
             }
         }
 
-        // 插件态单行头视觉预览
+        // 插件态清爽单行头视觉预览
         launcher.commands = entries
         let mockPlugin = NSViewController()
-        let mockView = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 613))
+        let mockView = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 621))
         mockView.wantsLayer = true
         mockView.layer?.backgroundColor = NSColor(white: 1, alpha: 0.25).cgColor
-        let emptyState = QBEmptyStateView(symbolName: "curlybraces", title: "格式化编辑器（单行 56pt 插件头预览）", subtitle: "顶部仅占 56pt，随时在搜索槽键入即可切回全局搜索", actionTitle: "格式化复制")
+        let emptyState = QBEmptyStateView(symbolName: "curlybraces", title: "格式化编辑器（48pt 清爽单行插件头预览）", subtitle: "顶部去框减负，随时在安静搜索位键入即可切回全局搜索", actionTitle: "格式化复制")
         ToolUI.fill(emptyState, in: mockView)
         mockPlugin.view = mockView
         launcher.show(mockPlugin, pluginCommandID: "json-tools:open")
@@ -189,7 +198,7 @@ import QingboxCore
         if let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
             root.cacheDisplay(in: root.bounds, to: rep)
             if let png = rep.representation(using: .png, properties: [:]) {
-                try png.write(to: previewDir.appendingPathComponent("launcher-plugin-header-preview.png"))
+                try png.write(to: previewDir.appendingPathComponent("launcher-plugin-header-clean.png"))
             }
         }
 

@@ -12,6 +12,7 @@ import QingboxCore
     private var queryHistory:[String]=[]
     private var historyIndex = -1
     private var copyButtons:[ToolButton]=[]
+    var preferredFirstResponder: NSResponder { editor }
     init(database:Database) {self.database=database;super.init(nibName:nil,bundle:nil)}
     required init?(coder:NSCoder) {fatalError("不支持从归档加载")}
     override func loadView() {
@@ -52,8 +53,12 @@ import QingboxCore
         return String(text.prefix(4000)).range(of:pattern,options:.regularExpression) != nil ? "HTML":"XML"
     }
     private func normalized(_ source:String) -> String {
-        if let formatted=try? TextFormatter.format(source,type:detectType(source)){return formatted}
-        return detectType(source)=="JSON" ? (try? TextFormatter.looseJson(source)) ?? source:source
+        let kind=detectType(source)
+        if let formatted=try? TextFormatter.format(source,type:kind){return formatted}
+        guard kind=="JSON" else {return source}
+        let trimmed=source.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{") || trimmed.hasPrefix("[") else {return source}
+        return (try? TextFormatter.looseJson(source)) ?? source
     }
     private func updateStatus() {
         let kind=detectedType;let empty=editor.string.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
@@ -111,9 +116,22 @@ import QingboxCore
     var normalizePaste:((String)->String)?
     var focusQuery:(()->Void)?
     override func paste(_ sender:Any?) {
-        guard let source=NSPasteboard.general.string(forType:.string) else {super.paste(sender);return}
-        let value=normalizePaste?(source) ?? source;let range=NSRange(location:0,length:(string as NSString).length)
-        if shouldChangeText(in:range,replacementString:value) {insertText(value,replacementRange:range);setSelectedRange(NSRange(location:0,length:0))}
+        guard let source=NSPasteboard.general.string(forType:.string) else {super.pasteAsPlainText(sender);return}
+        let fullLength=(string as NSString).length
+        let ranges=selectedRanges.map(\.rangeValue)
+        let replacesAll=ranges.count == 1 && ranges[0].location == 0 && ranges[0].length == fullLength
+        guard replacesAll else {
+            super.pasteAsPlainText(sender)
+            return
+        }
+        let value=normalizePaste?(source) ?? source
+        let fullRange=NSRange(location:0,length:fullLength)
+        breakUndoCoalescing()
+        if shouldChangeText(in:fullRange,replacementString:value) {
+            textStorage?.replaceCharacters(in:fullRange,with:value)
+            didChangeText()
+            setSelectedRange(NSRange(location:0,length:0))
+        }
     }
     override func performFindPanelAction(_ sender:Any?) {focusQuery?()}
 }
