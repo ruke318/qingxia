@@ -14,6 +14,7 @@ import QingboxCore
     private var selectingRecording=false
     var onNotice:((String)->Void)?
     var onDiagnostic:((String)->Void)?
+    var onRecordingStateChange:((Bool)->Void)?
     var isRecording:Bool {recorder != nil}
     var isActive:Bool {state.active}
     init(database:Database){self.database=database}
@@ -94,9 +95,10 @@ import QingboxCore
             releasePanels()
             let recorder=RecordingController();self.recorder=recorder
             recorder.onFinish={ [weak self,weak recorder] url,error in
-                guard let self,self.recorder === recorder else{return};self.recorder=nil;self.state.cancel()
+                guard let self,self.recorder === recorder else{return};self.recorder=nil;self.state.cancel();self.onRecordingStateChange?(false)
                 if let error {self.onNotice?("录屏失败：\(error)")};if let url {self.showRecordingResult(url)}
             }
+            onRecordingStateChange?(true)
             recorder.start(displayID:display.displayID,region:region,screenFrame:screen.frame,options:options);return
         }
         if action=="长截图" {

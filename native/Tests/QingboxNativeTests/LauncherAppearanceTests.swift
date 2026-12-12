@@ -3,21 +3,28 @@ import Testing
 @testable import QingboxNative
 
 @Suite(.serialized) @MainActor struct LauncherAppearanceTests {
-    @Test("旧版玻璃外扩后四角裁切，缩放窗口不留下直角底脚") func 旧版玻璃容器() throws {
+    @Test("浅色毛玻璃 L0 壳体：16pt 圆角、外扩玻璃、内高光与真实窗口阴影")
+    func lightGlassSurface() throws {
         _ = NSApplication.shared
-        let surface=Theme.surface(frame:NSRect(x:0,y:0,width:900,height:60))
-        #expect(surface.container.layer?.cornerRadius == 18)
+        let surface = Theme.surface(frame: NSRect(x: 0, y: 0, width: 900, height: 64))
+        #expect(surface.container.layer?.cornerRadius == 16)
         #expect(surface.container.layer?.masksToBounds == true)
+        #expect(surface.container.layer?.borderWidth == 0.5)
+        #expect(surface.container.subviews.contains { $0 is GlassInnerHighlightView })
+
         if #available(macOS 26.0, *) {
-            let glass=try #require(surface.container.subviews.first{$0 is NSGlassEffectView} as? NSGlassEffectView)
-            #expect(glass.frame == NSRect(x:-4,y:-4,width:908,height:68))
-            #expect(glass.cornerRadius == 22)
-            surface.container.frame.size=NSSize(width:1100,height:670)
-            #expect(glass.frame == NSRect(x:-4,y:-4,width:1108,height:678))
+            let glass = try #require(surface.container.subviews.first { $0 is NSGlassEffectView } as? NSGlassEffectView)
+            #expect(glass.frame == NSRect(x: -4, y: -4, width: 908, height: 72))
+            #expect(glass.cornerRadius == 20)
+            #expect(abs((glass.tintColor?.alphaComponent ?? 0) - 0.24) < 0.01)
+            surface.container.frame.size = NSSize(width: 900, height: 670)
+            #expect(glass.frame == NSRect(x: -4, y: -4, width: 908, height: 678))
         }
         #expect(surface.content.frame == surface.container.bounds)
-        let launcher=LauncherController()
-        #expect(!launcher.panel.hasShadow)
-        launcher.hide()
+
+        let launcher = LauncherController()
+        defer { launcher.hide(); launcher.panel.close() }
+        #expect(launcher.panel.hasShadow == true)
+        #expect(launcher.panel.appearance?.name == .aqua)
     }
 }

@@ -3,7 +3,7 @@ import Testing
 @testable import QingboxNative
 
 @Suite(.serialized) @MainActor struct LauncherHeaderTests {
-    private func descendants(_ view:NSView)->[NSView]{[view]+view.subviews.flatMap{descendants($0)}}
+    private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants($0) } }
 
     @Test("⌘W 收起插件窗口并释放当前内容")
     func closePluginWindow() throws {
@@ -62,43 +62,67 @@ import Testing
         #expect(launcher.isVisible)
     }
 
-    @Test("进入插件仍保留旧版搜索图标、搜索词和可编辑输入栏")
+    @Test("插件态展示 56pt 单行整合头，且随时打字立刻切回全局搜索并保持焦点")
     func pluginHeader() throws {
         _ = NSApplication.shared
-        let launcher=LauncherController();launcher.panel.alphaValue=0
-        defer{launcher.hide();launcher.panel.close()}
+        let launcher = LauncherController()
+        launcher.panel.alphaValue = 0
+        defer { launcher.hide(); launcher.panel.close() }
+        launcher.commands = [.init(id: "json-tools:open", title: "格式化编辑器", subtitle: "格式化编辑器", kind: .command)]
         launcher.showLauncher()
-        let field=try #require(launcher.panel.contentView.flatMap{descendants($0).compactMap{$0 as? LauncherTextField}.first})
-        field.stringValue="格式"
-        let tool=NSViewController();tool.view=NSView()
-        launcher.show(tool)
-        #expect(field.stringValue == "格式")
-        #expect(field.isEditable)
+
+        let root = try #require(launcher.panel.contentView)
+        let header = try #require(descendants(root).compactMap { $0 as? LauncherHeader }.first)
+        let field = try #require(descendants(root).compactMap { $0 as? LauncherTextField }.first)
+        #expect(header.frame.height == LauncherController.searchHeaderHeight)
         #expect(field.font?.pointSize == 18)
-        let views=descendants(try #require(launcher.panel.contentView))
-        #expect(views.compactMap{$0 as? NSImageView}.contains{!$0.isHiddenOrHasHiddenAncestor})
-        #expect(!views.compactMap{$0 as? NSButton}.contains{$0.title == "‹" && !$0.isHiddenOrHasHiddenAncestor})
-        var dismissed=0;launcher.onDismiss={dismissed+=1}
-        field.stringValue="hosts"
-        launcher.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification,object:field))
+
+        field.stringValue = "格式"
+        let tool = NSViewController()
+        tool.view = NSView()
+        launcher.show(tool, pluginCommandID: "json-tools:open")
+
+        // 单行插件头：56pt 高，包含返回钮、插件身份胶囊、轻量可编辑搜索位、全屏钮与设置钮
+        #expect(header.frame.height == LauncherController.pluginHeaderHeight)
+        #expect(field.isEditable)
+        #expect(!field.isHiddenOrHasHiddenAncestor)
+        let views = descendants(root)
+        let visibleButtons = views.compactMap { $0 as? QBButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        #expect(visibleButtons.contains { $0.title == "返回" })
+        #expect(visibleButtons.contains { $0.title == "全屏" && $0.keycapText == "⌘⌃F" })
+        #expect(visibleButtons.contains { $0.title == "设置" && $0.keycapText == "⌘," })
+        let capsule = try #require(views.compactMap { $0 as? PluginBadgeCapsule }.first { !$0.isHiddenOrHasHiddenAncestor })
+        #expect(capsule.titleText == "格式化编辑器")
+
+        // 在插件态单行搜索位继续打字，立即关闭插件并切回全局搜索态，保持编辑器焦点
+        var dismissed = 0
+        launcher.onDismiss = { dismissed += 1 }
+        field.stringValue = "hosts"
+        launcher.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
         #expect(dismissed == 1)
         #expect(tool.view.superview == nil)
+        #expect(header.frame.height == LauncherController.searchHeaderHeight)
+        #expect(field.font?.pointSize == 18)
         #expect(field.stringValue == "hosts")
         #expect(field.currentEditor() != nil)
     }
+
     @Test("插件页搜索框的中文候选取消键由输入法处理")
     func markedTextEscape() throws {
         _ = NSApplication.shared
-        let launcher=LauncherController();launcher.panel.alphaValue=0
-        defer{launcher.hide();launcher.panel.close()}
+        let launcher = LauncherController()
+        launcher.panel.alphaValue = 0
+        defer { launcher.hide(); launcher.panel.close() }
         launcher.showLauncher()
-        let tool=NSViewController();tool.view=NSView();launcher.show(tool)
-        let field=try #require(launcher.panel.contentView.flatMap{descendants($0).compactMap{$0 as? LauncherTextField}.first})
+        let tool = NSViewController()
+        tool.view = NSView()
+        launcher.show(tool)
+        let field = try #require(launcher.panel.contentView.flatMap { descendants($0).compactMap { $0 as? LauncherTextField }.first })
         try #require(launcher.panel.makeFirstResponder(field))
-        let editor=try #require(field.currentEditor() as? NSTextView)
-        editor.setMarkedText("拼",selectedRange:NSRange(location:1,length:0),replacementRange:NSRange(location:NSNotFound,length:0))
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.setMarkedText("拼", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         try #require(editor.hasMarkedText())
-        let event=try #require(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:launcher.panel.windowNumber,context:nil,characters:"\u{1b}",charactersIgnoringModifiers:"\u{1b}",isARepeat:false,keyCode:53))
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: launcher.panel.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
         #expect(launcher.handle(event) === event)
         #expect(tool.view.superview != nil)
         #expect(editor.hasMarkedText())

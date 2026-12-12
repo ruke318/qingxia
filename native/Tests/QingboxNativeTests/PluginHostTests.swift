@@ -75,9 +75,11 @@ import QingboxCore
         #expect(handshake["embedded"] as? Bool == true)
         #expect(handshake["protocol"] as? Int == 1)
         #expect(handshake["command"] as? String == "open")
-        #expect(handshake["accent"] as? String == "#3f7f63")
+        #expect(handshake["accent"] as? String == Theme.accentPalette.accentHex)
         #expect(try database.pluginValue(pluginID:"probe",key:"csp") as? Bool == true)
-        #expect(["light","dark"].contains(handshake["theme"] as? String ?? ""))
+        #expect(handshake["theme"] as? String == "light")
+        #expect(controller.isWebViewRevealed == true)
+        #expect(web?.alphaValue == 1)
         #expect(try database.pluginValue(pluginID:"probe",key:"event") as? Bool == true)
         #expect(try database.pluginValue(pluginID:"probe",key:"denied") as? String == "permission_denied")
         let replacement = PluginHostController(plugin:plugin,command:plugin.commands[0],database:database,clipboard:ClipboardService(database:database),hosts:HostsService(database:database))
@@ -117,6 +119,80 @@ import QingboxCore
             try await Task.sleep(for:.milliseconds(20))
         }
         #expect(try database.pluginValue(pluginID:plugin.id,key:"svg-csp") as? Bool == true)
+    }
+
+    @Test("系统强调色变化时原地热更新 #qb-host-theme 无需重载插件") func liveThemeCSSHotUpdate() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            Theme.setAccentOverride(nil)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let database = try Database(url: root.appendingPathComponent("qingbox.sqlite3"))
+        let source = root.appendingPathComponent("插件")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let script = """
+        let port = null;
+        const report = (key) => {
+          if (!port) return;
+          const style = document.getElementById('qb-host-theme');
+          const cs = getComputedStyle(document.documentElement);
+          port.postMessage({ id: Math.floor(Math.random()*1e6), method: 'storage.set', params: { key, value: {
+            hasStyleId: !!style,
+            accent: cs.getPropertyValue('--qb-accent').trim(),
+            onAccent: cs.getPropertyValue('--qb-on-accent').trim(),
+            accentText: cs.getPropertyValue('--qb-accent-text').trim()
+          }}});
+        };
+        addEventListener('message', e => {
+          if (e.source === parent && e.data && e.data.qingbox === 'init') {
+            port = e.ports[0];
+            report('initial');
+            port.postMessage({ id: 1, method: 'view.ready', params: {} });
+          } else if (e.source === parent && e.data && e.data.qingbox === '__theme_css__') {
+            setTimeout(() => report('updated'), 20);
+          }
+        });
+        """
+        try Data(script.utf8).write(to: source.appendingPathComponent("bridge.js"))
+        try Data(#"<!doctype html><html><head></head><body><script src="./bridge.js"></script></body></html>"#.utf8).write(to: source.appendingPathComponent("index.html"))
+        try Data(#"{"id":"theme-probe","name":"主题热更测试","version":"1","apiVersion":1,"entry":"index.html","commands":[{"id":"open","title":"打开","keywords":[]}],"permissions":[]}"#.utf8).write(to: source.appendingPathComponent("manifest.json"))
+
+        Theme.setAccentOverride(NSColor(srgbRed: 0, green: 122 / 255, blue: 1, alpha: 1))
+        let catalog = PluginCatalog(database: database, bundledDirectory: root.appendingPathComponent("空"))
+        try catalog.importPlugin(from: source)
+        let plugin = try #require(catalog.plugins.first { $0.id == "theme-probe" })
+        let controller = PluginHostController(plugin: plugin, command: plugin.commands[0], database: database, clipboard: ClipboardService(database: database), hosts: HostsService(database: database))
+        defer { controller.close() }
+        _ = controller.view
+
+        // 初始防白闪 alpha 为 0
+        let web = try #require(controller.view.subviews.first as? WKWebView)
+        #expect(web.alphaValue == 0)
+
+        for _ in 0..<300 {
+            if try database.pluginValue(pluginID: "theme-probe", key: "initial") != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let initial = try #require(database.pluginValue(pluginID: "theme-probe", key: "initial") as? [String: Any])
+        #expect(initial["hasStyleId"] as? Bool == true)
+        #expect(initial["accent"] as? String == "#007aff")
+        #expect(initial["onAccent"] as? String == "#ffffff")
+        #expect(controller.isWebViewRevealed == true)
+
+        // 模拟系统切换为系统黄，不重载 iframe 即刻生效
+        let yellow = NSColor(srgbRed: 1, green: 214 / 255, blue: 10 / 255, alpha: 1)
+        Theme.setAccentOverride(yellow)
+        let yellowPalette = Theme.AccentPalette(baseColor: yellow)
+        for _ in 0..<300 {
+            if try database.pluginValue(pluginID: "theme-probe", key: "updated") != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let updated = try #require(database.pluginValue(pluginID: "theme-probe", key: "updated") as? [String: Any])
+        #expect(updated["hasStyleId"] as? Bool == true)
+        #expect(updated["accent"] as? String == yellowPalette.accentHex)
+        #expect(updated["onAccent"] as? String == "#1c2128")
+        #expect(updated["accentText"] as? String == yellowPalette.accentTextHex)
     }
 
 }
